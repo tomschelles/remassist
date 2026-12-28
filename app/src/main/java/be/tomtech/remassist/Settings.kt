@@ -8,8 +8,12 @@ class Settings(context: Context) {
 
     /** Horizontale plaats van "recht vooruit", als deel van de beeldbreedte. */
     var aim: Float
-        get() = p.getFloat("aim", 0.5f)
-        set(v) = p.edit().putFloat("aim", v).apply()
+        get() = p.getFloat("aim_x", 0.5f)
+        set(v) = p.edit().putFloat("aim_x", v).apply()
+    /** Hoogte van de horizon, als deel van de beeldhoogte. Het onderzochte vierkant ligt hierrond. */
+    var aimY: Float
+        get() = p.getFloat("aim_y", 0.5f)
+        set(v) = p.edit().putFloat("aim_y", v).apply()
     var zoom: Float
         get() = p.getFloat("zoom", 2f)
         set(v) = p.edit().putFloat("zoom", v).apply()

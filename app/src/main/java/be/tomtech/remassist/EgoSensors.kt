@@ -21,7 +21,7 @@ class EgoSensors(context: Context) : SensorEventListener, LocationListener {
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val location = context.getSystemService(LocationManager::class.java)
     private val ego = EgoMotion()
-    private val up = floatArrayOf(1f, 0f, 0f)
+    private val up = floatArrayOf(0f, 1f, 0f)
     private var yaw = 0.0
 
     @SuppressLint("MissingPermission") // MainActivity start dit pas na toestemming
