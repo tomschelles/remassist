@@ -21,7 +21,7 @@ class EgoSensors(context: Context) : SensorEventListener, LocationListener {
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val location = context.getSystemService(LocationManager::class.java)
     private val ego = EgoMotion()
-    private val up = floatArrayOf(1f, 0f, 0f)
+    private val up = floatArrayOf(0f, 1f, 0f)
     private var yaw = 0.0
 
     @SuppressLint("MissingPermission") // MainActivity start dit pas na toestemming
@@ -50,8 +50,12 @@ class EgoSensors(context: Context) : SensorEventListener, LocationListener {
                 val n = max(1f, sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]))
                 for (i in 0..2) up[i] = e.values[i] / n
             }
-            // De camera kijkt langs -Z, dus vooruit versnellen geeft een negatieve Z-waarde.
-            Sensor.TYPE_LINEAR_ACCELERATION -> ego.onAccel(e.timestamp, -e.values[2].toDouble())
+            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                // De camera kijkt langs -Z. Vooruit is die richting, waterpas gelegd: zo mag de houder schuin staan.
+                val fx = up[2] * up[0]; val fy = up[2] * up[1]; val fz = up[2] * up[2] - 1
+                val n = max(0.2f, sqrt(fx * fx + fy * fy + fz * fz))
+                ego.onAccel(e.timestamp, ((e.values[0] * fx + e.values[1] * fy + e.values[2] * fz) / n).toDouble())
+            }
             Sensor.TYPE_GYROSCOPE -> {
                 val w = e.values[0] * up[0] + e.values[1] * up[1] + e.values[2] * up[2]
                 yaw += 0.1 * (w - yaw)

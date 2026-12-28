@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
 
 data class Hud(
     val lead: Lead?, val level: Level, val egoSpeed: Double?, val imageW: Int, val imageH: Int,
-    val aimX: Float, val fps: Double,
+    val aimX: Float, val cropY: Int, val crop: Int, val fps: Double,
 )
 
 /** Kader rond de voorligger, grote cijfers en de waarschuwing. */
@@ -29,8 +29,8 @@ class OverlayView(context: Context) : View(context) {
     fun show(h: Hud) { hud = h; invalidate() }
     fun problem(p: String?) { if (p != problem) { problem = p; invalidate() } }
 
-    /** Rechthoek waarin het 16:9-beeld getoond wordt (PreviewView met FIT_CENTER). */
-    fun imageRect(iw: Int = 16, ih: Int = 9): RectF {
+    /** Rechthoek waarin het 9:16-beeld getoond wordt (PreviewView met FIT_CENTER). */
+    fun imageRect(iw: Int = 9, ih: Int = 16): RectF {
         val s = min(width.toFloat() / iw, height.toFloat() / ih)
         val w = iw * s; val h = ih * s
         return RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
@@ -51,24 +51,28 @@ class OverlayView(context: Context) : View(context) {
             val r = imageRect(h.imageW, h.imageH); val s = r.width() / h.imageW
             stroke.color = Color.argb(110, 255, 255, 255); stroke.strokeWidth = 1 * d
             val ax = r.left + h.aimX * s
-            c.drawLine(ax, r.centerY() - 14 * d, ax, r.centerY() + 14 * d, stroke)
+            val top = r.top + h.cropY * s; val bottom = top + h.crop * s
+            c.drawLine(ax, (top + bottom) / 2 - 14 * d, ax, (top + bottom) / 2 + 14 * d, stroke)
+            // Het gebied dat de app bekijkt
+            stroke.color = Color.argb(60, 255, 255, 255)
+            c.drawLine(r.left, top, r.right, top, stroke); c.drawLine(r.left, bottom, r.right, bottom, stroke)
             h.lead?.let {
                 stroke.color = color; stroke.strokeWidth = 4 * d
                 c.drawRoundRect(r.left + it.box.x1 * s, r.top + it.box.y1 * s, r.left + it.box.x2 * s, r.top + it.box.y2 * s, 6 * d, 6 * d, stroke)
             }
         }
 
-        // Linkerpaneel met cijfers
-        val pw = 178 * d
-        fill.color = Color.argb(190, 12, 14, 17); c.drawRect(0f, 0f, pw, height.toFloat(), fill)
-        val x = 40 * d; val step = height / 4f
+        // Paneel onderaan met cijfers, twee op twee
+        val ph = 208 * d; val pt = height - ph
+        fill.color = Color.argb(205, 12, 14, 17); c.drawRect(0f, pt, width.toFloat(), height.toFloat(), fill)
         val lead = if (problem == null) h?.lead else null
         fun block(i: Int, label: String, value: String, col: Int) {
+            val x = 24 * d + (i % 2) * width / 2f; val y = pt + 28 * d + (i / 2) * 88 * d
             text.textAlign = Paint.Align.LEFT
-            text.color = Color.rgb(170, 176, 184); text.textSize = 14 * d
-            c.drawText(label, x, i * step + step * 0.28f, text)
-            text.color = col; text.textSize = 38 * d
-            c.drawText(value, x, i * step + step * 0.28f + 38 * d, text)
+            text.color = Color.rgb(170, 176, 184); text.textSize = 15 * d
+            c.drawText(label, x, y, text)
+            text.color = col; text.textSize = 48 * d
+            c.drawText(value, x, y + 48 * d, text)
         }
         block(0, "Afstand (m)", lead?.distance?.roundToInt()?.toString() ?: "–", color)
         block(1, "Voorligger (km/u)", lead?.speed?.let { (it * 3.6).roundToInt().toString() } ?: "–", Color.WHITE)
@@ -83,18 +87,22 @@ class OverlayView(context: Context) : View(context) {
             Level.NONE -> null
         }
         if (msg != null) {
+            val lines = msg.split(" – ")
             text.textAlign = Paint.Align.CENTER
-            text.textSize = (if (level == Level.CRITICAL) 110 else if (problem != null) 26 else 56) * d
-            val cx = (width + pw) / 2; val by = if (level == Level.CRITICAL) height / 2f + 38 * d else height * 0.2f
-            val tw = text.measureText(msg)
+            text.textSize = (if (level == Level.CRITICAL) 130 else if (problem != null) 28 else 56) * d
+            // Nooit breder dan het scherm.
+            val widest = lines.maxOf { text.measureText(it) }; val room = width - 56 * d
+            if (widest > room) text.textSize *= room / widest
+            val size = text.textSize; val tw = min(widest, room)
+            val y0 = if (level == Level.CRITICAL) pt / 2 + size * 0.35f else 170 * d
             fill.color = Color.argb(200, 12, 14, 17)
-            c.drawRect(cx - tw / 2 - 16 * d, by - text.textSize, cx + tw / 2 + 16 * d, by + text.textSize * 0.32f, fill)
+            c.drawRect(width / 2f - tw / 2 - 16 * d, y0 - size, width / 2f + tw / 2 + 16 * d, y0 + (lines.size - 1) * size * 1.25f + size * 0.35f, fill)
             text.color = if (problem != null) Color.rgb(255, 179, 0) else if (level == Level.CRITICAL) Color.WHITE else color
-            c.drawText(msg, cx, by, text)
+            lines.forEachIndexed { i, l -> c.drawText(l, width / 2f, y0 + i * size * 1.25f, text) }
         }
         if (h != null) {
             text.textAlign = Paint.Align.RIGHT; text.textSize = 12 * d; text.color = Color.argb(170, 255, 255, 255)
-            c.drawText("%.0f beelden/s".format(h.fps), width - 24 * d, height - 14 * d, text)
+            c.drawText("%.0f beelden/s".format(h.fps), width - 16 * d, pt - 10 * d, text)
         }
     }
 }

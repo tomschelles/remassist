@@ -3,6 +3,7 @@
 P=be.tomtech.remassist
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb shell "run-as $P sh -c 'mkdir -p shared_prefs; echo \"<map><boolean name=\\\"ok\\\" value=\\\"true\\\" /></map>\" > shared_prefs/remassist.xml'"
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity
 sleep 40

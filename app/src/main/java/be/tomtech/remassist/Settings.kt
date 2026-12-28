@@ -10,6 +10,10 @@ class Settings(context: Context) {
     var aim: Float
         get() = p.getFloat("aim", 0.5f)
         set(v) = p.edit().putFloat("aim", v).apply()
+    /** Hoogte van de horizon, als deel van de beeldhoogte. */
+    var aimY: Float
+        get() = p.getFloat("aimY", 0.5f)
+        set(v) = p.edit().putFloat("aimY", v).apply()
     var zoom: Float
         get() = p.getFloat("zoom", 2f)
         set(v) = p.edit().putFloat("zoom", v).apply()
