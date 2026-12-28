@@ -6,6 +6,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.view.View
 import be.tomtech.remassist.core.Lead
 import be.tomtech.remassist.core.Level
@@ -14,7 +17,7 @@ import kotlin.math.roundToInt
 
 data class Hud(
     val lead: Lead?, val level: Level, val egoSpeed: Double?, val imageW: Int, val imageH: Int,
-    val aimX: Float, val fps: Double,
+    val aimX: Float, val aimY: Float, val fps: Double,
 )
 
 /** Kader rond de voorligger, grote cijfers en de waarschuwing. */
@@ -24,16 +27,15 @@ class OverlayView(context: Context) : View(context) {
     private val d = resources.displayMetrics.density
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fill = Paint()
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
     fun show(h: Hud) { hud = h; invalidate() }
     fun problem(p: String?) { if (p != problem) { problem = p; invalidate() } }
 
-    /** Rechthoek waarin het 16:9-beeld getoond wordt (PreviewView met FIT_CENTER). */
-    fun imageRect(iw: Int = 16, ih: Int = 9): RectF {
+    /** Rechthoek waarin het staande beeld getoond wordt (PreviewView met FIT_START). */
+    fun imageRect(iw: Int = 9, ih: Int = 16): RectF {
         val s = min(width.toFloat() / iw, height.toFloat() / ih)
-        val w = iw * s; val h = ih * s
-        return RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+        return RectF(0f, 0f, iw * s, ih * s)
     }
 
     override fun onDraw(c: Canvas) {
@@ -51,24 +53,26 @@ class OverlayView(context: Context) : View(context) {
             val r = imageRect(h.imageW, h.imageH); val s = r.width() / h.imageW
             stroke.color = Color.argb(110, 255, 255, 255); stroke.strokeWidth = 1 * d
             val ax = r.left + h.aimX * s
-            c.drawLine(ax, r.centerY() - 14 * d, ax, r.centerY() + 14 * d, stroke)
+            val ay = r.top + h.aimY * s
+            c.drawLine(ax, ay - 14 * d, ax, ay + 14 * d, stroke)
+            c.drawLine(ax - 14 * d, ay, ax + 14 * d, ay, stroke)
             h.lead?.let {
                 stroke.color = color; stroke.strokeWidth = 4 * d
                 c.drawRoundRect(r.left + it.box.x1 * s, r.top + it.box.y1 * s, r.left + it.box.x2 * s, r.top + it.box.y2 * s, 6 * d, 6 * d, stroke)
             }
         }
 
-        // Linkerpaneel met cijfers
-        val pw = 178 * d
-        fill.color = Color.argb(190, 12, 14, 17); c.drawRect(0f, 0f, pw, height.toFloat(), fill)
-        val x = 40 * d; val step = height / 4f
+        // Paneel onderaan met cijfers, twee op twee
+        val ph = 160 * d; val top = height - ph
+        fill.color = Color.argb(190, 12, 14, 17); c.drawRect(0f, top, width.toFloat(), height.toFloat(), fill)
         val lead = if (problem == null) h?.lead else null
         fun block(i: Int, label: String, value: String, col: Int) {
             text.textAlign = Paint.Align.LEFT
+            val x = 24 * d + (i % 2) * width / 2f; val y = top + 22 * d + (i / 2) * 72 * d
             text.color = Color.rgb(170, 176, 184); text.textSize = 14 * d
-            c.drawText(label, x, i * step + step * 0.28f, text)
+            c.drawText(label, x, y, text)
             text.color = col; text.textSize = 38 * d
-            c.drawText(value, x, i * step + step * 0.28f + 38 * d, text)
+            c.drawText(value, x, y + 38 * d, text)
         }
         block(0, "Afstand (m)", lead?.distance?.roundToInt()?.toString() ?: "–", color)
         block(1, "Voorligger (km/u)", lead?.speed?.let { (it * 3.6).roundToInt().toString() } ?: "–", Color.WHITE)
@@ -83,18 +87,20 @@ class OverlayView(context: Context) : View(context) {
             Level.NONE -> null
         }
         if (msg != null) {
-            text.textAlign = Paint.Align.CENTER
+            text.textAlign = Paint.Align.LEFT
             text.textSize = (if (level == Level.CRITICAL) 110 else if (problem != null) 26 else 56) * d
-            val cx = (width + pw) / 2; val by = if (level == Level.CRITICAL) height / 2f + 38 * d else height * 0.2f
-            val tw = text.measureText(msg)
-            fill.color = Color.argb(200, 12, 14, 17)
-            c.drawRect(cx - tw / 2 - 16 * d, by - text.textSize, cx + tw / 2 + 16 * d, by + text.textSize * 0.32f, fill)
             text.color = if (problem != null) Color.rgb(255, 179, 0) else if (level == Level.CRITICAL) Color.WHITE else color
-            c.drawText(msg, cx, by, text)
+            // Lange meldingen lopen door op een volgende regel.
+            val box = StaticLayout.Builder.obtain(msg, 0, msg.length, text, (width - 32 * d).toInt())
+                .setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+            val y = if (level == Level.CRITICAL) (top - box.height) / 2 else height * 0.12f
+            fill.color = Color.argb(200, 12, 14, 17)
+            c.drawRect(0f, y - 8 * d, width.toFloat(), y + box.height + 8 * d, fill)
+            c.save(); c.translate(16 * d, y); box.draw(c); c.restore()
         }
         if (h != null) {
             text.textAlign = Paint.Align.RIGHT; text.textSize = 12 * d; text.color = Color.argb(170, 255, 255, 255)
-            c.drawText("%.0f beelden/s".format(h.fps), width - 24 * d, height - 14 * d, text)
+            c.drawText("%.0f beelden/s".format(h.fps), width - 24 * d, top - 10 * d, text)
         }
     }
 }

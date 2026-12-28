@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
     private var fps = 0.0
     private var lastFrameNs = 0L
 
-    /** Focale lengte als veelvoud van de beeldbreedte, zonder zoom. */
+    /** Focale lengte als veelvoud van de lange beeldzijde, zonder zoom. */
     @Volatile private var focalRatio = DEFAULT_FOCAL
     @Volatile private var zoom = 1f
     @Volatile private var lastResult = 0L
@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this); sensors = EgoSensors(this); alarm = Alarm()
-        preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
+        preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_START }
         overlay = OverlayView(this)
         val gear = Button(this).apply { text = "Instellingen"; setOnClickListener { whenStopped { showSettings() } } }
         val root = FrameLayout(this).apply {
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
         }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
-            override fun onLongPress(e: MotionEvent) = whenStopped { setAim(e.x) }
+            override fun onLongPress(e: MotionEvent) = whenStopped { setAim(e.x, e.y) }
         })
         overlay.setOnTouchListener { v, e -> gestures.onTouchEvent(e).also { if (e.action == MotionEvent.ACTION_UP) v.performClick() } }
 
@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalCamera2Interop::class)
     private fun bind(provider: ProcessCameraProvider) {
         val ratio = AspectRatioStrategy(AspectRatio.RATIO_16_9, AspectRatioStrategy.FALLBACK_RULE_AUTO)
-        val rotation = overlay.display?.rotation ?: Surface.ROTATION_90
+        val rotation = overlay.display?.rotation ?: Surface.ROTATION_0
         val view = Preview.Builder()
             .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
             .setTargetRotation(rotation).build().also { it.setSurfaceProvider(preview.surfaceProvider) }
@@ -205,19 +205,20 @@ class MainActivity : ComponentActivity() {
         val w = image.width; val h = image.height; val crop = minOf(w, h)
         val aimX = settings.aim * w
         val cropX = (aimX - crop / 2f).toInt().coerceIn(0, w - crop)
-        val cropY = (h - crop) / 2
+        val aimY = settings.aimY * h
+        val cropY = (aimY - crop / 2f).toInt().coerceIn(0, h - crop)
         val dets = det.detect(pixels, plane.rowStride, cropX, cropY, crop)
 
         val ego = sensors.state()
         tracker.distanceFactor = settings.distancePercent / 100.0
         warning.sensitivity = settings.sensitivity
-        val cam = Camera(focalRatio * w * zoom, aimX.toDouble(), cropX.toFloat(), (cropX + crop).toFloat(), crop / 416.0)
+        val cam = Camera(focalRatio * maxOf(w, h) * zoom, aimX.toDouble(), cropX.toFloat(), (cropX + crop).toFloat(), crop / 416.0)
         val lead = tracker.update(t, dets, cam, ego.speed, ego.accel, ego.yawRate)
         val level = warning.update(t, lead, ego.speed, ego.accel)
         alarm.update(level, t)
         lastResult = SystemClock.elapsedRealtime()
         writeLog(t, ego, lead, level, dets.size)
-        val hud = Hud(lead, level, ego.speed, w, h, aimX, fps)
+        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps)
         ui.post { overlay.show(hud) }
     }
 
@@ -261,9 +262,10 @@ class MainActivity : ComponentActivity() {
         if ((sensors.state().speed ?: 0.0) > 1.5) toast("Dit kan enkel als je stilstaat") else action()
     }
 
-    private fun setAim(x: Float) {
+    private fun setAim(x: Float, y: Float) {
         val r = overlay.imageRect()
         settings.aim = ((x - r.left) / r.width()).coerceIn(0.2f, 0.8f)
+        settings.aimY = ((y - r.top) / r.height()).coerceIn(0.2f, 0.8f)
         toast("Richtpunt ingesteld")
     }
 

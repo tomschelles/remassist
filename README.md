@@ -15,9 +15,9 @@ Android-app (OnePlus 15, Android 12+) die met de hoofdcamera de voorligger volgt
 Zet de map in een GitHub-repository. De workflow *APK bouwen* maakt bij elke push een APK; je vindt ze bij Actions > de laatste run > Artifacts.
 
 ## Eerste gebruik
-1. Bevestig het toestel stevig in een houder, liggend, met vrij zicht door een proper stuk voorruit en zonder jouw zicht te hinderen. Zet het scherm zo recht mogelijk rechtop.
+1. Bevestig het toestel stevig in een houder, staand (portret), met vrij zicht door een proper stuk voorruit en zonder jouw zicht te hinderen. Zet het scherm zo recht mogelijk rechtop.
 2. Zet het **alarmvolume** hoog. Bij het starten hoor je twee pieptonen als controle.
-3. **Richtpunt:** sta stil op een rechte weg en hou je vinger op het punt waar de weg aan de horizon verdwijnt. Dit bepaalt welke wagen als voorligger telt.
+3. **Richtpunt:** sta stil op een rechte weg en hou je vinger op het punt waar de weg aan de horizon verdwijnt. Dit bepaalt welke wagen als voorligger telt en op welke hoogte de app zoekt. Doe dit opnieuw als je de houder verzet.
 4. **Afstand ijken:** parkeer achter een gewone wagen op een gemeten afstand (bv. 15 m) en verschuif in Instellingen de afstandscorrectie tot het cijfer klopt.
 5. Rij eerst enkele ritten met een passagier die meekijkt, vóór je op de meldingen let.
 
