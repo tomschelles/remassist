@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
         overlay = OverlayView(this)
         val gear = Button(this).apply { text = "Instellingen"; setOnClickListener { whenStopped { showSettings() } } }
         val root = FrameLayout(this).apply {
-            addView(preview); addView(overlay)
+            addView(preview); addView(this@MainActivity.overlay)
             addView(gear, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         }
         setContentView(root)
