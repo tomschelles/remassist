@@ -1,0 +1,29 @@
+package be.tomtech.remassist.core
+
+import java.nio.FloatBuffer
+
+/** Schaalt een vierkante uitsnede van een RGBA-beeld naar [size]² en zet ze om naar BGR, kanaal per kanaal. */
+class Preprocessor(private val size: Int = 416) {
+    private val x0 = IntArray(size); private val fx = FloatArray(size)
+
+    fun run(rgba: ByteArray, rowStride: Int, cropX: Int, cropY: Int, crop: Int, out: FloatBuffer) {
+        val s = crop.toFloat() / size; val n = size * size
+        for (i in 0 until size) {
+            val p = ((i + 0.5f) * s - 0.5f).coerceIn(0f, crop - 1.001f)
+            x0[i] = p.toInt(); fx[i] = p - p.toInt()
+        }
+        for (y in 0 until size) {
+            val r0 = (cropY + x0[y]) * rowStride + cropX * 4; val r1 = r0 + rowStride; val wy = fx[y]
+            for (x in 0 until size) {
+                val a = x0[x] * 4; val wx = fx[x]; val o = y * size + x
+                for (c in 0..2) {
+                    val k = 2 - c // kanaal 0 = blauw
+                    val t0 = rgba[r0 + a + k].toInt() and 255; val t1 = rgba[r0 + a + 4 + k].toInt() and 255
+                    val b0 = rgba[r1 + a + k].toInt() and 255; val b1 = rgba[r1 + a + 4 + k].toInt() and 255
+                    val t = t0 + (t1 - t0) * wx; val b = b0 + (b1 - b0) * wx
+                    out.put(c * n + o, t + (b - t) * wy)
+                }
+            }
+        }
+    }
+}
