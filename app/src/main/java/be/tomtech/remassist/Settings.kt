@@ -26,6 +26,9 @@ class Settings(context: Context) {
     var log: Boolean
         get() = p.getBoolean("log", true)
         set(v) = p.edit().putBoolean("log", v).apply()
+    var plates: Boolean
+        get() = p.getBoolean("plates", true)
+        set(v) = p.edit().putBoolean("plates", v).apply()
     var accepted: Boolean
         get() = p.getBoolean("ok", false)
         set(v) = p.edit().putBoolean("ok", v).apply()

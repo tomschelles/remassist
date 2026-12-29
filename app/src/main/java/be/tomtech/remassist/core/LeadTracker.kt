@@ -65,7 +65,7 @@ class LeadTracker(var distanceFactor: Double = 1.0) {
             Lead(
                 distance = max(0.0, f.q * w), relSpeed = f.v * w, relAccel = f.a * w,
                 sigmaSpeed = f.sigmaV * w, sigmaAccel = f.sigmaA * w, label = it.box.label, box = it.box,
-                speed = ego?.let { e -> max(0.0, e + f.v * w) }, accel = f.a * w + egoAccel,
+                speed = ego?.let { e -> max(0.0, e + f.v * w) }, accel = f.a * w + egoAccel, trackId = it.id,
             )
         }
     }

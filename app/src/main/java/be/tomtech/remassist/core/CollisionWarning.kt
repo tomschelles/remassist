@@ -12,7 +12,7 @@ enum class Sensitivity(val reaction: Double) { VROEG(1.7), NORMAAL(1.2), LAAT(0.
 data class Lead(
     val distance: Double, val relSpeed: Double, val relAccel: Double,
     val sigmaSpeed: Double, val sigmaAccel: Double, val label: String, val box: Detection,
-    val speed: Double?, val accel: Double,
+    val speed: Double?, val accel: Double, val trackId: Int = 0,
 ) {
     val ttc: Double? get() = if (relSpeed < -0.5) distance / -relSpeed else null
 }

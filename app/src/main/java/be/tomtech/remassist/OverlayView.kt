@@ -12,12 +12,13 @@ import android.text.TextPaint
 import android.view.View
 import be.tomtech.remassist.core.Lead
 import be.tomtech.remassist.core.Level
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 data class Hud(
     val lead: Lead?, val level: Level, val egoSpeed: Double?, val imageW: Int, val imageH: Int,
-    val aimX: Float, val aimY: Float, val fps: Double,
+    val aimX: Float, val aimY: Float, val fps: Double, val plate: String? = null,
 )
 
 /** Kader rond de voorligger, grote cijfers en de waarschuwing. */
@@ -59,6 +60,14 @@ class OverlayView(context: Context) : View(context) {
             h.lead?.let {
                 stroke.color = color; stroke.strokeWidth = 4 * d
                 c.drawRoundRect(r.left + it.box.x1 * s, r.top + it.box.y1 * s, r.left + it.box.x2 * s, r.top + it.box.y2 * s, 6 * d, 6 * d, stroke)
+                h.plate?.let { p ->
+                    text.textAlign = Paint.Align.CENTER; text.textSize = 26 * d
+                    val half = text.measureText(p) / 2 + 10 * d
+                    val px = (r.left + it.box.cx * s).coerceIn(half, max(half, width - half))
+                    val py = max(40 * d, r.top + it.box.y1 * s - 14 * d)
+                    fill.color = Color.WHITE; c.drawRect(px - half, py - 27 * d, px + half, py + 8 * d, fill)
+                    text.color = Color.rgb(150, 20, 30); c.drawText(p, px, py, text)
+                }
             }
         }
 

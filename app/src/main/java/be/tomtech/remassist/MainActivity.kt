@@ -50,6 +50,7 @@ import be.tomtech.remassist.core.Camera
 import be.tomtech.remassist.core.CollisionWarning
 import be.tomtech.remassist.core.LeadTracker
 import be.tomtech.remassist.core.Level
+import be.tomtech.remassist.core.PlateVote
 import be.tomtech.remassist.core.Sensitivity
 import java.io.File
 import java.io.PrintWriter
@@ -71,6 +72,9 @@ class MainActivity : ComponentActivity() {
 
     // Alles hieronder wordt enkel op de analysethread gebruikt.
     private var detector: Detector? = null
+    private var plates: PlateReader? = null
+    private val vote = PlateVote()
+    private var lastPlate = 0L
     private val tracker = LeadTracker()
     private val warning = CollisionWarning()
     private var pixels = ByteArray(0)
@@ -134,6 +138,8 @@ class MainActivity : ComponentActivity() {
             try { detector = Detector(this) } catch (e: Exception) {
                 Log.e(TAG, "model", e); failure = "Detectiemodel laadt niet"
             }
+            // Zonder nummerplaten blijft de remwaarschuwing gewoon werken.
+            try { plates = PlateReader(this) } catch (e: Exception) { Log.e(TAG, "nummerplaatmodel", e) }
         }
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -218,8 +224,21 @@ class MainActivity : ComponentActivity() {
         alarm.update(level, t)
         lastResult = SystemClock.elapsedRealtime()
         writeLog(t, ego, lead, level, dets.size)
-        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps)
+        readPlate(t, lead, level, plane.rowStride, w, h)
+        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, vote.plate)
         ui.post { overlay.show(hud) }
+    }
+
+    /** Na de waarschuwing, hoogstens twee keer per seconde en nooit tijdens een alarm. */
+    private fun readPlate(t: Long, lead: be.tomtech.remassist.core.Lead?, level: Level, stride: Int, w: Int, h: Int) {
+        val on = settings.plates
+        vote.follow(if (on) lead?.trackId else null)
+        val reader = plates ?: return
+        if (!on || lead == null || level >= Level.CAUTION || t - lastPlate in 0..500_000_000L) return
+        // Kleiner dan dit is de plaat toch niet leesbaar.
+        if (lead.box.w < 180) return
+        lastPlate = t
+        try { vote.add(reader.read(pixels, stride, w, h, lead.box)) } catch (e: Exception) { Log.e(TAG, "nummerplaat", e) }
     }
 
     private fun writeLog(t: Long, e: EgoSensors.State, l: be.tomtech.remassist.core.Lead?, level: Level, n: Int) {
@@ -302,6 +321,10 @@ class MainActivity : ComponentActivity() {
             text = "Ritgegevens bewaren (geen beelden, geen locatie)"; isChecked = settings.log
             setOnCheckedChangeListener { _, on -> settings.log = on }
         })
+        box.addView(CheckBox(this).apply {
+            text = "Nummerplaat van de voorligger tonen (wordt niet bewaard)"; isChecked = settings.plates
+            setOnCheckedChangeListener { _, on -> settings.plates = on }
+        })
         title("Richtpunt: hou op een rechte weg je vinger op het punt waar de weg aan de horizon verdwijnt.")
         box.addView(Button(this).apply { text = "Test alarm"; setOnClickListener { alarm.play(Level.CRITICAL) } })
         AlertDialog.Builder(this).setTitle("Instellingen").setView(ScrollView(this).apply { addView(box) })
@@ -328,7 +351,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        executor.execute { detector?.close(); detector = null; alarm.release() }
+        executor.execute { detector?.close(); detector = null; plates?.close(); plates = null; alarm.release() }
         executor.shutdown()
         super.onDestroy()
     }

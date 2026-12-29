@@ -10,8 +10,9 @@ android {
         applicationId = "be.tomtech.remassist"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // De emulatortest bouwt met -Pabi=x86_64.
         ndk { abiFilters += (project.findProperty("abi") as String? ?: "arm64-v8a") }
     }
@@ -32,5 +33,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation("junit:junit:4.13.2")
 }

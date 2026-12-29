@@ -30,10 +30,14 @@ Zet de map in een GitHub-repository. De workflow *APK bouwen* maakt bij elke pus
 
 Onder 15 km/u zwijgt de app. Vroeg/Normaal/Laat rekent met 1,7 / 1,2 / 0,8 s reactietijd.
 
+## Nummerplaat
+Boven het kader van de voorligger verschijnt zijn nummerplaat, tot op ongeveer 15 m en als ze scherp in beeld is. Een plaat verschijnt pas na twee gelijke lezingen. Ze wordt nergens bewaard, ook niet in de ritgegevens, en verdwijnt zodra de voorligger verandert. Uitzetten kan in Instellingen.
+
 ## Hoe het werkt
 - `core/YoloxDecoder` YOLOX-tiny (Apache-2.0) vindt auto's, vrachtwagens, bussen en motoren, 15×/s.
 - `core/RangeFilter` afstand = brandpuntsafstand × voertuigbreedte / kaderbreedte, met een Kalmanfilter voor snelheid en vertraging. De tijd tot botsing hangt niet af van de aangenomen breedte.
 - `core/LeadTracker` kiest de voorligger in de eigen baan, met de gyroscoop voor bochten.
+- `PlateReader` en `core/Plate` zoeken en lezen de nummerplaat (modellen van ankandrew, MIT).
 - `core/EgoMotion` eigen snelheid uit gps en versnellingsmeter.
 - `core/CollisionWarning` alle drempels.
 
