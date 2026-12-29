@@ -100,6 +100,19 @@ class CoreTest {
         }
     }
 
+    @Test fun `nummerplaat - lezen, stemmen en wissen`() {
+        val abc = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+        fun out(s: String, score: Float) = FloatArray(370).also { o -> s.padEnd(10, '_').forEachIndexed { i, c -> o[i * 37 + abc.indexOf(c)] = score } }
+        assertEquals("1ABC234", decodePlate(out("1ABC234", 0.9f)))
+        assertNull(decodePlate(out("1ABC234", 0.5f)))
+        val v = PlateVote(); v.follow(1)
+        v.add("1ABC234"); assertNull(v.plate)
+        v.add("1A8C234"); v.add(null); v.add("1ABC234"); assertEquals("1-ABC-234", v.plate)
+        v.follow(1); assertNotNull(v.plate)
+        v.follow(2); assertNull(v.plate)
+        assertEquals("TXAA123", formatPlate("TXAA123"))
+    }
+
     @Test fun `eigen snelheid - gps en versnellingsmeter`() {
         val e = EgoMotion(); var v = 20.0; val gps = ArrayDeque<Pair<Double, Double>>()
         for (i in 0..1000) {
