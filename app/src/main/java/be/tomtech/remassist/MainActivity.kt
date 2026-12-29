@@ -168,10 +168,10 @@ class MainActivity : ComponentActivity() {
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setOutputImageRotationEnabled(true)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        // Scherpstelling op oneindig (niet op de voorruit) en geen beeldstabilisatie die de maten vervormt.
+        // Doorlopende autofocus: een vaste stand op oneindig gaf op de OnePlus 15 een wazig beeld.
+        // Geen beeldstabilisatie, want die vervormt de maten.
         Camera2Interop.Extender(builder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
-            .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
             .setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         val analysis = builder.build().also { it.setAnalyzer(executor, ::analyze) }
 
