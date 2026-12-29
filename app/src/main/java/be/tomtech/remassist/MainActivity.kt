@@ -32,8 +32,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
@@ -168,10 +170,8 @@ class MainActivity : ComponentActivity() {
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setOutputImageRotationEnabled(true)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        // Scherpstelling op oneindig (niet op de voorruit) en geen beeldstabilisatie die de maten vervormt.
+        // Geen beeldstabilisatie, want die vervormt de maten.
         Camera2Interop.Extender(builder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
-            .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
             .setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         val analysis = builder.build().also { it.setAnalyzer(executor, ::analyze) }
 
@@ -186,6 +186,21 @@ class MainActivity : ComponentActivity() {
         focalRatio = if (r in 0.55..0.95) r else DEFAULT_FOCAL
         cam.cameraInfo.zoomState.observe(this) { zoom = it.zoomRatio }
         cam.cameraControl.setZoomRatio(settings.zoom)
+        applyFocus()
+    }
+
+    /** Automatisch, of vast op oneindig: dat laatste kan niet op de voorruit scherpstellen, maar dichtbij is het wazig. */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyFocus() {
+        val control = Camera2CameraControl.from(camera?.cameraControl ?: return)
+        val options = CaptureRequestOptions.Builder()
+        if (settings.focusFar) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+        } else {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+        }
+        control.setCaptureRequestOptions(options.build())
     }
 
     private fun analyze(image: ImageProxy) {
@@ -306,6 +321,8 @@ class MainActivity : ComponentActivity() {
         choices(listOf("1×", "1,5×", "2×"), zooms.indexOf(settings.zoom).coerceAtLeast(0)) {
             settings.zoom = zooms[it]; camera?.cameraControl?.setZoomRatio(zooms[it])
         }
+        title("Scherpstelling")
+        choices(listOf("Automatisch", "Vast op ver"), if (settings.focusFar) 1 else 0) { settings.focusFar = it == 1; applyFocus() }
         val label = title("")
         fun showPercent() { label.text = "Afstandscorrectie: ${settings.distancePercent} %" }
         showPercent()

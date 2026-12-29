@@ -29,6 +29,10 @@ class Settings(context: Context) {
     var plates: Boolean
         get() = p.getBoolean("plates", true)
         set(v) = p.edit().putBoolean("plates", v).apply()
+    /** Scherpstelling vast op oneindig in plaats van autofocus. */
+    var focusFar: Boolean
+        get() = p.getBoolean("focusFar", false)
+        set(v) = p.edit().putBoolean("focusFar", v).apply()
     var accepted: Boolean
         get() = p.getBoolean("ok", false)
         set(v) = p.edit().putBoolean("ok", v).apply()
