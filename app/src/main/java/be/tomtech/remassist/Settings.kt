@@ -1,6 +1,7 @@
 package be.tomtech.remassist
 
 import android.content.Context
+import be.tomtech.remassist.core.Region
 import be.tomtech.remassist.core.Sensitivity
 
 class Settings(context: Context) {
@@ -29,6 +30,12 @@ class Settings(context: Context) {
     var plates: Boolean
         get() = p.getBoolean("plates", true)
         set(v) = p.edit().putBoolean("plates", v).apply()
+    var signs: Boolean
+        get() = p.getBoolean("signs", true)
+        set(v) = p.edit().putBoolean("signs", v).apply()
+    var region: Region
+        get() = Region.entries[p.getInt("region", 0).coerceIn(0, 2)]
+        set(v) = p.edit().putInt("region", v.ordinal).apply()
     /** Scherpstelling vast op oneindig in plaats van autofocus. */
     var focusFar: Boolean
         get() = p.getBoolean("focusFar", false)

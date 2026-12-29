@@ -53,7 +53,12 @@ import be.tomtech.remassist.core.CollisionWarning
 import be.tomtech.remassist.core.LeadTracker
 import be.tomtech.remassist.core.Level
 import be.tomtech.remassist.core.PlateVote
+import be.tomtech.remassist.core.Region
 import be.tomtech.remassist.core.Sensitivity
+import be.tomtech.remassist.core.Sign
+import be.tomtech.remassist.core.SignType
+import be.tomtech.remassist.core.SignVote
+import be.tomtech.remassist.core.SpeedLimit
 import java.io.File
 import java.io.PrintWriter
 import java.text.SimpleDateFormat
@@ -77,6 +82,11 @@ class MainActivity : ComponentActivity() {
     private var plates: PlateReader? = null
     private val vote = PlateVote()
     private var lastPlate = 0L
+    private var signReader: SignReader? = null
+    private val signVote = SignVote()
+    private val speedLimit = SpeedLimit()
+    private var lastSigns = 0L
+    private var lastDrive = 0L
     private val tracker = LeadTracker()
     private val warning = CollisionWarning()
     private var pixels = ByteArray(0)
@@ -140,6 +150,7 @@ class MainActivity : ComponentActivity() {
             try { detector = Detector(this) } catch (e: Exception) {
                 Log.e(TAG, "model", e); failure = "Detectiemodel laadt niet"
             }
+            try { signReader = SignReader(this) } catch (e: Exception) { Log.e(TAG, "bordenmodel", e) }
             // Zonder nummerplaten blijft de remwaarschuwing gewoon werken.
             try { plates = PlateReader(this) } catch (e: Exception) { Log.e(TAG, "nummerplaatmodel", e) }
         }
@@ -238,10 +249,31 @@ class MainActivity : ComponentActivity() {
         val level = warning.update(t, lead, ego.speed, ego.accel)
         alarm.update(level, t)
         lastResult = SystemClock.elapsedRealtime()
-        writeLog(t, ego, lead, level, dets.size)
+        readSigns(t, ego, level, plane.rowStride, w, h, aimX, aimY)
+        val limit = if (settings.signs) speedLimit.current() else null
+        writeLog(t, ego, lead, level, dets.size, limit?.kmh)
         readPlate(t, lead, level, plane.rowStride, w, h)
-        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, vote.plate)
+        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, vote.plate, limit, passedSign(t))
         ui.post { overlay.show(hud) }
+    }
+
+    /** Zoekt borden in elk tweede beeld, na de remwaarschuwing en nooit tijdens een alarm. */
+    private fun readSigns(t: Long, ego: EgoSensors.State, level: Level, stride: Int, w: Int, h: Int, aimX: Float, aimY: Float) {
+        speedLimit.region = settings.region
+        if (lastDrive != 0L) speedLimit.drive((t - lastDrive) / 1e9, ego.speed ?: 0.0, ego.yawRate)
+        lastDrive = t
+        val reader = signReader ?: return
+        if (!settings.signs || level >= Level.CAUTION || t - lastSigns in 0..100_000_000L) return
+        lastSigns = t
+        try {
+            for (s in signVote.add(t, reader.read(pixels, stride, w, h, aimX, aimY))) speedLimit.onSign(t, s)
+        } catch (e: Exception) { Log.e(TAG, "borden", e) }
+    }
+
+    /** Een bord dat iets beëindigt, tonen we nog 6 seconden. */
+    private fun passedSign(t: Long): Sign? = speedLimit.lastSign?.takeIf {
+        settings.signs && t - speedLimit.lastSignAt in 0..6_000_000_000L &&
+            it.type in setOf(SignType.C45, SignType.C46, SignType.ENDZONE, SignType.F3, SignType.F7, SignType.F11, SignType.F12B, SignType.F113)
     }
 
     /** Na de waarschuwing, hoogstens twee keer per seconde en nooit tijdens een alarm. */
@@ -256,20 +288,20 @@ class MainActivity : ComponentActivity() {
         try { vote.add(reader.read(pixels, stride, w, h, lead.box)) } catch (e: Exception) { Log.e(TAG, "nummerplaat", e) }
     }
 
-    private fun writeLog(t: Long, e: EgoSensors.State, l: be.tomtech.remassist.core.Lead?, level: Level, n: Int) {
+    private fun writeLog(t: Long, e: EgoSensors.State, l: be.tomtech.remassist.core.Lead?, level: Level, n: Int, limit: Int?) {
         if (!settings.log) { log?.close(); log = null; return }
         val out = log ?: run {
             val dir = File(getExternalFilesDir(null), "ritten").apply { mkdirs() }
             // Enkel de laatste 20 ritten bewaren.
             dir.listFiles()?.sortedByDescending { it.name }?.drop(19)?.forEach { it.delete() }
             PrintWriter(File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(Date()) + ".csv").bufferedWriter()).also {
-                it.println("t_ms;ego_ms;ego_acc;yaw;voertuigen;type;afstand;rel_snelheid;rel_versnelling;acc_voorligger;kader_x1;kader_x2;niveau"); log = it
+                it.println("t_ms;ego_ms;ego_acc;yaw;voertuigen;type;afstand;rel_snelheid;rel_versnelling;acc_voorligger;kader_x1;kader_x2;niveau;limiet"); log = it
             }
         }
         out.println(
-            "%d;%.2f;%.2f;%.3f;%d;%s;%.1f;%.2f;%.2f;%.2f;%.0f;%.0f;%s".format(
+            "%d;%.2f;%.2f;%.3f;%d;%s;%.1f;%.2f;%.2f;%.2f;%.0f;%.0f;%s;%s".format(
                 Locale.ROOT, t / 1_000_000, e.speed ?: -1.0, e.accel, e.yawRate, n, l?.label ?: "", l?.distance ?: -1.0,
-                l?.relSpeed ?: 0.0, l?.relAccel ?: 0.0, l?.accel ?: 0.0, l?.box?.x1 ?: 0f, l?.box?.x2 ?: 0f, level,
+                l?.relSpeed ?: 0.0, l?.relAccel ?: 0.0, l?.accel ?: 0.0, l?.box?.x1 ?: 0f, l?.box?.x2 ?: 0f, level, limit ?: "",
             ),
         )
     }
@@ -342,6 +374,12 @@ class MainActivity : ComponentActivity() {
             text = "Nummerplaat van de voorligger tonen (wordt niet bewaard)"; isChecked = settings.plates
             setOnCheckedChangeListener { _, on -> settings.plates = on }
         })
+        box.addView(CheckBox(this).apply {
+            text = "Snelheidsborden herkennen"; isChecked = settings.signs
+            setOnCheckedChangeListener { _, on -> settings.signs = on }
+        })
+        title("Gewest (voor de algemene limieten)")
+        choices(Region.entries.map { it.label }, settings.region.ordinal) { settings.region = Region.entries[it] }
         title("Richtpunt: hou op een rechte weg je vinger op het punt waar de weg aan de horizon verdwijnt.")
         box.addView(Button(this).apply { text = "Test alarm"; setOnClickListener { alarm.play(Level.CRITICAL) } })
         AlertDialog.Builder(this).setTitle("Instellingen").setView(ScrollView(this).apply { addView(box) })
@@ -368,7 +406,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        executor.execute { detector?.close(); detector = null; plates?.close(); plates = null; alarm.release() }
+        executor.execute { detector?.close(); detector = null; plates?.close(); plates = null; signReader?.close(); signReader = null; alarm.release() }
         executor.shutdown()
         super.onDestroy()
     }

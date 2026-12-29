@@ -2,7 +2,8 @@
 # Start de app op een emulator en faalt bij een crash of een app die niets verwerkt.
 P=be.tomtech.remassist
 # Modellen op het toestel testen, voor de app zelf start.
-./gradlew connectedDebugAndroidTest -Pabi=x86_64 || exit 1
+./gradlew connectedDebugAndroidTest -Pabi=x86_64 || { adb logcat -d | grep -E 'TestRunner|AssertionError|Exception' | tail -40; exit 1; }
+echo HUD-BEGIN; adb logcat -d -v raw -s HUDJPG; echo HUD-EINDE
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb shell "run-as $P sh -c 'mkdir -p shared_prefs; echo \"<map><boolean name=\\\"ok\\\" value=\\\"true\\\" /></map>\" > shared_prefs/remassist.xml'"
 adb logcat -c

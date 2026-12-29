@@ -1,19 +1,31 @@
 package be.tomtech.remassist
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.util.Base64
+import android.util.Log
+import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import be.tomtech.remassist.core.Detection
+import be.tomtech.remassist.core.Level
+import be.tomtech.remassist.core.Limit
+import be.tomtech.remassist.core.Sign
+import be.tomtech.remassist.core.SignType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 /** Draait de modellen op het toestel zelf, op een foto met een verzonnen Belgische plaat. */
 @RunWith(AndroidJUnit4::class)
 class ModelTest {
     private val inst = InstrumentationRegistry.getInstrumentation()
+    private fun bitmap(name: String) = inst.context.assets.open(name).use { BitmapFactory.decodeStream(it) }
+    private fun bytes(b: Bitmap) = ByteBuffer.allocate(b.byteCount).also { b.copyPixelsToBuffer(it) }.array()
     private val bmp = inst.context.assets.open("wagen.png").use { BitmapFactory.decodeStream(it) }
     private val px = ByteBuffer.allocate(bmp.byteCount).also { bmp.copyPixelsToBuffer(it) }.array()
 
@@ -23,5 +35,35 @@ class ModelTest {
         assertTrue("geen auto gevonden: $cars", cars.any { it.label == "auto" })
         val car = Detection(25f, 30f, 540f, 330f, 0.9f, "auto", 1.8)
         assertEquals("1DZP728", PlateReader(inst.targetContext).use { it.read(px, bmp.rowBytes, bmp.width, bmp.height, car) })
+    }
+
+    @Test fun borden() {
+        val b = bitmap("borden.png")
+        val seen = SignReader(inst.targetContext).use { it.read(bytes(b), b.rowBytes, b.width, b.height, b.width / 2f, b.height - 96f) }
+        assertEquals(setOf(Sign(SignType.C43, 70), Sign(SignType.ZONE, 30), Sign(SignType.F1)), seen.map { it.sign }.toSet())
+    }
+
+    /** Tekent het scherm in enkele situaties; de afbeelding komt in het testlogboek. */
+    @Test fun schermen() {
+        val cases = listOf(
+            Limit(50, Sign(SignType.F1), true) to null, Limit(30, Sign(SignType.ZONE, 30), true) to null,
+            Limit(70, null, false) to null, Limit(70, null, true) to Sign(SignType.F3),
+            Limit(120, Sign(SignType.F5), true) to null, Limit(20, Sign(SignType.F12A), true) to null,
+        )
+        val d = inst.targetContext.resources.displayMetrics.density
+        val w = (412 * d).toInt(); val h = (430 * d).toInt()
+        val out = Bitmap.createBitmap(w * 3, h * 2, Bitmap.Config.ARGB_8888)
+        inst.runOnMainSync {
+            cases.forEachIndexed { i, (l, passed) ->
+                val v = OverlayView(inst.targetContext)
+                v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+                v.layout(0, 0, w, h)
+                v.show(Hud(null, Level.NONE, 15.0, 720, 1280, 360f, 640f, 15.0, null, l, passed))
+                val c = Canvas(out); c.translate((i % 3) * w.toFloat(), (i / 3) * h.toFloat()); c.clipRect(0, 0, w, h); c.drawColor(0xFF405060.toInt()); v.draw(c)
+            }
+        }
+        val s = Bitmap.createScaledBitmap(out, 1236, 860, true)
+        val png = ByteArrayOutputStream().also { s.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        Base64.encodeToString(png, Base64.NO_WRAP).chunked(3000).forEach { Log.i("HUDJPG", it) }
     }
 }
