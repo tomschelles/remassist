@@ -12,6 +12,9 @@ import android.text.TextPaint
 import android.view.View
 import be.tomtech.remassist.core.Lead
 import be.tomtech.remassist.core.Level
+import be.tomtech.remassist.core.Limit
+import be.tomtech.remassist.core.Sign
+import be.tomtech.remassist.core.SignType
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -19,6 +22,7 @@ import kotlin.math.roundToInt
 data class Hud(
     val lead: Lead?, val level: Level, val egoSpeed: Double?, val imageW: Int, val imageH: Int,
     val aimX: Float, val aimY: Float, val fps: Double, val plate: String? = null,
+    val limit: Limit? = null, val passed: Sign? = null,
 )
 
 /** Kader rond de voorligger, grote cijfers en de waarschuwing. */
@@ -28,6 +32,7 @@ class OverlayView(context: Context) : View(context) {
     private val d = resources.displayMetrics.density
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fill = Paint()
+    private val signs = SignPainter(context)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
     fun show(h: Hud) { hud = h; invalidate() }
@@ -37,6 +42,28 @@ class OverlayView(context: Context) : View(context) {
     fun imageRect(iw: Int = 9, ih: Int = 16): RectF {
         val s = min(width.toFloat() / iw, height.toFloat() / ih)
         return RectF(0f, 0f, iw * s, ih * s)
+    }
+
+    private fun tooFast(h: Hud?): Boolean {
+        val v = h?.egoSpeed ?: return false; val l = h.limit ?: return false
+        return l.sure && v * 3.6 > l.kmh + 3
+    }
+
+    /** Het bord blijft staan zolang het geldt. Een einde-bord verschijnt enkele seconden mee. */
+    private fun drawLimit(c: Canvas, h: Hud, r: RectF) {
+        val l = h.limit; val passed = h.passed
+        if (l == null) { passed?.let { signs.draw(c, it, r) }; return }
+        val alpha = if (l.sure) 255 else 120
+        val zoneRules = l.context?.type == SignType.ZONE && l.context.value == l.kmh
+        val small = passed ?: if (zoneRules) null else l.context
+        val main = if (zoneRules) l.context!! else Sign(SignType.C43, l.kmh)
+        val split = if (small == null) r.bottom else r.top + r.height() * 0.62f
+        signs.draw(c, main, RectF(r.left, r.top, r.right, split), alpha)
+        if (small != null) signs.draw(c, small, RectF(r.left, split + 6 * d, r.right, r.bottom))
+        if (!l.sure) {
+            text.textAlign = Paint.Align.RIGHT; text.textSize = 34 * d; text.color = Color.rgb(255, 179, 0)
+            c.drawText("?", r.right, r.top + 30 * d, text)
+        }
     }
 
     override fun onDraw(c: Canvas) {
@@ -71,14 +98,14 @@ class OverlayView(context: Context) : View(context) {
             }
         }
 
-        // Paneel onderaan met cijfers, twee op twee
-        val ph = 160 * d; val top = height - ph
+        // Paneel onderaan met cijfers, twee op twee, en rechts het geldende bord
+        val ph = 176 * d; val signLeft = width - 132 * d; val top = height - ph
         fill.color = Color.argb(190, 12, 14, 17); c.drawRect(0f, top, width.toFloat(), height.toFloat(), fill)
         val lead = if (problem == null) h?.lead else null
         fun block(i: Int, label: String, value: String, col: Int) {
             text.textAlign = Paint.Align.LEFT
-            val x = 24 * d + (i % 2) * width / 2f; val y = top + 22 * d + (i / 2) * 72 * d
-            text.color = Color.rgb(170, 176, 184); text.textSize = 14 * d
+            val x = 16 * d + (i % 2) * (signLeft - 8 * d) / 2; val y = top + 24 * d + (i / 2) * 78 * d
+            text.color = Color.rgb(170, 176, 184); text.textSize = 13 * d
             c.drawText(label, x, y, text)
             text.color = col; text.textSize = 38 * d
             c.drawText(value, x, y + 38 * d, text)
@@ -87,7 +114,9 @@ class OverlayView(context: Context) : View(context) {
         block(1, "Voorligger (km/u)", lead?.speed?.let { (it * 3.6).roundToInt().toString() } ?: "–", Color.WHITE)
         val braking = lead != null && lead.accel + 0.5 * lead.sigmaAccel < -1.0
         block(2, "Vertraging (m/s²)", if (braking) "%.1f".format(-lead!!.accel) else "–", if (braking) Color.rgb(255, 120, 90) else Color.WHITE)
-        block(3, "Jij (km/u)", h?.egoSpeed?.let { (it * 3.6).roundToInt().toString() } ?: "gps…", Color.WHITE)
+        block(3, "Jij (km/u)", h?.egoSpeed?.let { (it * 3.6).roundToInt().toString() } ?: "gps…",
+            if (tooFast(h)) Color.rgb(255, 120, 90) else Color.WHITE)
+        if (h != null && problem == null) drawLimit(c, h, RectF(signLeft, top + 8 * d, width - 12 * d, height - 10 * d))
 
         val msg = problem ?: when (level) {
             Level.CRITICAL -> "REM!"
