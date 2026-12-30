@@ -7,6 +7,16 @@ class Preprocessor(private val size: Int = 416) {
     private val x0 = IntArray(size); private val fx = FloatArray(size)
     private val buf = FloatArray(3 * size * size)
 
+    /** Gemiddelde kleur (R, G, B) per vakje van [cell] pixels van het laatst verwerkte beeld. */
+    fun colors(cell: Int): FloatArray {
+        val m = size / cell; val out = FloatArray(m * m * 3); val k = 1f / (cell * cell)
+        for (y in 0 until m * cell) for (x in 0 until m * cell) {
+            val o = (y / cell * m + x / cell) * 3; val i = y * size + x
+            for (c in 0..2) out[o + 2 - c] += buf[c * size * size + i] * k
+        }
+        return out
+    }
+
     fun run(rgba: ByteArray, rowStride: Int, cropX: Int, cropY: Int, crop: Int, out: FloatBuffer) {
         val s = crop.toFloat() / size; val n = size * size
         for (i in 0 until size) {

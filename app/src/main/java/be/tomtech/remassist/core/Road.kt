@@ -2,7 +2,10 @@ package be.tomtech.remassist.core
 
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Beeldrij van de horizon. [upZ] = deel van de zwaartekracht langs de schermas (naar de bestuurder toe). */
@@ -100,8 +103,8 @@ class RoadModel {
                 for (x in 0..3) { for (y in 0..3) m[x][y] += s * r[x] * r[y]; m[x][4] += s * r[x] * q.x }
             }
             // Voorkennis: de weg loopt ongeveer recht vooruit, en de gyroscoop kent de huidige bocht.
-            m[0][0] += 1e-3; m[1][1] += 1e-3; m[2][2] += 1 / sq(1.2)
-            val sc = 1 / sq(if (gyro != null) 1.6 else 3.0); m[3][3] += sc; m[3][4] += sc * (gyro ?: 0.0) * 400
+            m[0][0] += 1e-3; m[1][1] += 1e-3; m[2][2] += 1 / sq(0.35)
+            val sc = 1 / sq(if (gyro != null) 1.2 else 2.5); m[3][3] += sc; m[3][4] += sc * (gyro ?: 0.0) * 400
             gauss(m, u)
             pts.forEachIndexed { i, q -> val r = row(q); val d = (0..3).sumOf { r[it] * u[it] } - q.x; w[i] = 1 / (1 + sq(d / (0.25 + 0.008 * q.z))) }
         }
@@ -109,7 +112,7 @@ class RoadModel {
         if (good < 6 || good < 0.55 * pts.size) return null
         val left = if (useL) u[0] else null; val right = if (useR) u[1] else null
         // Wij moeten zelf op de weg rijden, en een weg heeft een geloofwaardige breedte.
-        if ((left ?: -3.0) > -0.6 || (right ?: 3.0) < 0.6 || (left != null && right != null && right - left !in 2.4..30.0)) return null
+        if ((left ?: -3.0) > -1.2 || (right ?: 3.0) < 0.9 || (left != null && right != null && right - left !in 2.8..30.0)) return null
         val f = RoadFit(u[2] / 20, u[3] / 400, left, right)
         return f.takeIf { abs(it.slope) < 0.15 && abs(it.curve) < 0.03 }
     }
@@ -131,12 +134,62 @@ class RoadModel {
     }
 }
 
-/** Leert het richtpunt: op een rechte weg wijst de weg gemiddeld recht vooruit. */
+/**
+ * Leert het richtpunt: wie ver genoeg voor ons met dezelfde snelheid rijdt terwijl wij rechtdoor rijden,
+ * zit gemiddeld recht vooruit. Bochten verderop middelen zich uit.
+ */
 class AimLearner(var aim: Double) {
-    fun update(fit: RoadFit?, focalPx: Double, w: Int, ego: Double?, yawRate: Double) {
-        if (fit == null || ego == null || ego < 8 || abs(yawRate) > 0.03 || abs(fit.curve) > 0.002) return
-        aim = (aim + 0.02 * fit.slope * focalPx / w).coerceIn(0.25, 0.75)
+    fun update(tracks: List<Track>, cam: Camera, w: Int, ego: Double?, yawRate: Double, dt: Double) {
+        if (ego == null || ego < 10 || abs(yawRate) > 0.02 || dt !in 0.0..1.0) return
+        val x = tracks.filter {
+            it.hits > 8 && !it.clipped && it.distance in 18.0..90.0 && abs(it.filter.v * it.realWidth) < 3 && it.filter.sigmaV * it.realWidth < 2.5 &&
+                abs((it.box.cx - cam.aimX) / cam.focalPx * it.distance) < 3.5
+        }.minByOrNull { abs(it.box.cx - cam.aimX) }?.box?.cx ?: return
+        aim = (aim + dt / 30 * (x / w - aim)).coerceIn(0.25, 0.75)
     }
+}
+
+/**
+ * Scherpt het masker aan met de kleur van dit wegdek: voetpad, goot en berm verschillen meestal van het asfalt
+ * waar het model zeker van is. De kleur van het asfalt wordt over de beelden heen onthouden,
+ * zodat een ruitenwisser of schaduw ze niet omgooit.
+ */
+class RoadColor {
+  private val mid = FloatArray(3)
+  private val dev = FloatArray(3)
+  private var known = false
+
+  /** [rgb] = gemiddelde kleur per vakje. */
+  fun refine(mask: FloatArray, rgb: FloatArray, firstRow: Int): FloatArray {
+    val f = Array(3) { FloatArray(mask.size) }
+    for (i in mask.indices) {
+        val r = rgb[i * 3]; val g = rgb[i * 3 + 1]; val b = rgb[i * 3 + 2]; val s = r + g + b + 30
+        f[0][i] = (r - g) / s * 3; f[1][i] = (b - g) / s * 3; f[2][i] = ln(s)
+    }
+    val sure = (maxOf(0, firstRow) * RoadModel.N until mask.size).filter { mask[it] > 0.8f }
+    if (sure.size < 150) return mask
+    fun median(v: FloatArray): Float { v.sort(); return v[v.size / 2] }
+    val m = FloatArray(3) { k -> median(FloatArray(sure.size) { f[k][sure[it]] }) }
+    val low = floatArrayOf(0.012f, 0.012f, 0.10f); val high = floatArrayOf(0.03f, 0.03f, 0.25f)
+    val v = FloatArray(3) { k -> (1.48f * median(FloatArray(sure.size) { abs(f[k][sure[it]] - m[k]) })).coerceIn(low[k], high[k]) * if (k == 2) 1.5f else 1f }
+    val a = if (known) 0.06f else 1f; known = true
+    for (k in 0..2) { mid[k] += a * (m[k] - mid[k]); dev[k] += a * (v[k] - dev[k]) }
+    val n = RoadModel.N
+    val q = FloatArray(mask.size) { i ->
+        var d = 0f
+        for (k in 0..2) { val e = (f[k][i] - mid[k]) / dev[k]; d += e * e }
+        mask[i] * exp(-0.5f * max(0f, sqrt(d) - 2.2f))
+    }
+    // Weerspiegelingen en lijnen zijn smal: gaatjes tot 5 vakjes breed in een rij opvullen.
+    for (y in 0 until n) {
+        var last = -1
+        for (x in 0 until n) if (q[y * n + x] > 0.5f) {
+            if (last >= 0 && x - last in 2..6 && (last + 1 until x).all { mask[y * n + it] > 0.6f }) for (i in last + 1 until x) q[y * n + i] = 0.6f
+            last = x
+        }
+    }
+    return q
+  }
 }
 
 /** Remvertraging om vóór een punt op [distance] meter te stoppen, na de reactietijd. */

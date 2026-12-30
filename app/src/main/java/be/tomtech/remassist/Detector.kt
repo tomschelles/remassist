@@ -13,7 +13,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /** Wat er in één beeld gevonden is. [road] = kans op wegdek per vakje van de uitsnede. */
-class Scene(val vehicles: List<Detection>, val lights: List<Detection>, val stops: List<Detection>, val road: FloatArray)
+class Scene(val vehicles: List<Detection>, val lights: List<Detection>, val stops: List<Detection>, val road: FloatArray, val colors: FloatArray)
 
 /** YOLOX-tiny met een eigen uitgang voor het wegdek, via ONNX Runtime, op de processor. */
 class Detector(context: Context) : AutoCloseable {
@@ -44,7 +44,7 @@ class Detector(context: Context) : AutoCloseable {
         val s = crop.toFloat() / size; val x = cropX.toFloat(); val y = cropY.toFloat()
         return Scene(
             decoder.decode(output, s, x, y), decoder.decodeClass(output, 9, "licht", 0.3f, s, x, y),
-            decoder.decodeClass(output, 11, "stop", 0.5f, s, x, y), road.copyOf(),
+            decoder.decodeClass(output, 11, "stop", 0.5f, s, x, y), road.copyOf(), pre.colors(size / RoadModel.N),
         )
     }
 

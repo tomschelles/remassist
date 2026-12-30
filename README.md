@@ -17,7 +17,7 @@ Zet de map in een GitHub-repository. De workflow *APK bouwen* maakt bij elke pus
 ## Eerste gebruik
 1. Bevestig het toestel stevig in een houder, staand (portret), met vrij zicht door een proper stuk voorruit en zonder jouw zicht te hinderen. Zet het scherm zo recht mogelijk rechtop.
 2. Zet het **alarmvolume** hoog. Bij het starten hoor je twee pieptonen als controle.
-3. **Richtpunt:** gaat vanzelf. De hoogte van de horizon volgt uit de helling van het toestel; links-rechts leert de app tijdens de eerste kilometers op rechte wegen (boven 30 km/u). Het kruisje hoort op de horizon te staan. Klopt dat niet, sta dan stil op een rechte weg en hou je vinger op het punt waar de weg aan de horizon verdwijnt. In Instellingen zet je het terug op automatisch.
+3. **Richtpunt:** gaat vanzelf. De hoogte van de horizon volgt uit de helling van het toestel; links-rechts leert de app tijdens de eerste kilometers achter een voorligger op rechte wegen (boven 36 km/u). Het kruisje hoort op de horizon te staan. Klopt dat niet, sta dan stil op een rechte weg en hou je vinger op het punt waar de weg aan de horizon verdwijnt. In Instellingen zet je het terug op automatisch.
 4. **Afstand ijken:** parkeer achter een gewone wagen op een gemeten afstand (bv. 15 m) en verschuif in Instellingen de afstandscorrectie tot het cijfer klopt.
 5. Rij eerst enkele ritten met een passagier die meekijkt, vóór je op de meldingen let.
 

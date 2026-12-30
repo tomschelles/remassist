@@ -48,13 +48,13 @@ class RoadTest {
         assertNull(fit(FloatArray(RoadModel.N * RoadModel.N) { 0.9f }).fit)
     }
 
-    private fun track(x: (Double) -> Double, road: RoadFit?, z0: Double = 60.0, seconds: Double = 2.5, fps: Int = 15, v: Double = 14.0): Pair<Boolean, Level> {
+    private fun track(x: (Double) -> Double, road: RoadFit?, z0: Double = 60.0, seconds: Double = 2.5, fps: Int = 15, v: Double = 14.0, own: Double? = null): Pair<Boolean, Level> {
         val tr = LeadTracker(); val w = CollisionWarning(); var lead = false; var max = Level.NONE
         for (i in 0 until (seconds * fps).toInt()) {
-            val z = z0 - v * i / fps; if (z < 12) break
+            val z = z0 - (if (own == null) v else own - v) * i / fps; if (z < 12) break
             val t = 1_000_000_000L + i * 1_000_000_000L / fps
-            val l = tr.update(t, listOf(box(x(z), z)), cam, v, 0.0, 0.0, road); if (l != null) lead = true
-            w.update(t, l, v, 0.0).let { if (it > max) max = it }
+            val l = tr.update(t, listOf(box(x(z), z)), cam, own ?: v, 0.0, 0.0, road); if (l != null) lead = true
+            w.update(t, l, own ?: v, 0.0).let { if (it > max) max = it }
         }
         return lead to max
     }
@@ -62,18 +62,23 @@ class RoadTest {
     @Test fun `geparkeerde wagen in de buitenbocht vooraan geeft geen alarm`() {
         // De weg buigt naar links; de wagen staat rechtdoor naast de weg. Zonder wegbeeld is dat vals alarm.
         val road = RoadFit(0.0, -0.008, -4.0, 1.8)
-        assertTrue(track({ 0.3 }, null).first)
-        val (lead, level) = track({ 0.3 }, road, z0 = 60.0, seconds = 1.6)
-        assertFalse(lead); assertEquals(Level.NONE, level)
+        // Zolang zijn snelheid onbekend is mag hij even meetellen, maar er mag geen alarm komen.
+        assertTrue(track({ 0.3 }, null, z0 = 75.0, seconds = 3.6).second >= Level.CAUTION)
+        assertEquals(Level.NONE, track({ 0.3 }, road, z0 = 75.0, seconds = 3.6).second)
     }
 
     @Test fun `wagen op de parkeerstrook telt niet, stilstaande wagen op onze baan wel`() {
         val road = RoadFit(0.0, 0.0, -4.0, 1.1)
-        assertTrue(track({ 1.2 }, null).first)
-        assertFalse(track({ 1.2 }, road).first)
+        assertTrue(track({ 1.2 }, null, seconds = 4.0).second >= Level.CAUTION)
+        assertEquals(Level.NONE, track({ 1.2 }, road, seconds = 4.0).second)
         assertTrue(track({ 0.1 }, road).second >= Level.CAUTION)
         // Ook als de weg fout gezien wordt, blijft een wagen recht voor ons meetellen.
         assertTrue(track({ 0.3 }, RoadFit(0.0, 0.0, -4.0, 0.2)).second >= Level.CAUTION)
+    }
+
+    @Test fun `rijdende voorligger verdwijnt niet door een fout wegbeeld`() {
+        val wrong = RoadFit(0.0, -0.0057, -4.0, 1.9)
+        assertTrue(track({ 0.2 }, wrong, z0 = 40.0, v = 14.0, own = 15.0, seconds = 3.0).first)
     }
 
     @Test fun `voorligger in de bocht wordt gevolgd`() {
@@ -88,8 +93,21 @@ class RoadTest {
         assertEquals(416.0, horizonRow(1280, 1777.0, sin(Math.toRadians(7.18))), 1.0)
         assertEquals(640.0, horizonRow(1280, 1777.0, 0.0), 0.01)
         val a = AimLearner(0.5)
-        repeat(1500) { val slope = (0.45 - a.aim) * 720 / f; a.update(RoadFit(slope, 0.0, -3.0, 2.0), f, 720, 15.0, 0.0) }
-        assertEquals(0.45, a.aim, 0.005)
+        val tr = LeadTracker()
+        // Voorligger op 40 m staat op kolom 320; een tegenligger en een geparkeerde wagen mogen niets veranderen.
+        for (i in 0 until 3000) {
+            val now = cam.copy(aimX = a.aim * 720); val z = 90.0 - i % 60
+            tr.update(1_000_000_000L + i * 66_666_667L, listOf(box((320 - 360) / f * 40, 40.0), box(-3.0, z)), now, 15.0, 0.0, 0.0)
+            a.update(tr.tracks, now, 720, 15.0, 0.0, 0.0667)
+        }
+        assertEquals(320.0 / 720, a.aim, 0.005)
+    }
+
+    @Test fun `voetpad met andere kleur valt weg`() {
+        val n = RoadModel.N
+        val rgb = FloatArray(n * n * 3) { i -> val x = i / 3 % n; val c = i % 3; if (x < 70) 110f + c else floatArrayOf(140f, 105f, 100f)[c] }
+        val m = RoadColor().refine(FloatArray(n * n) { if (it % n < 60) 0.95f else 0.7f }, rgb, 50)
+        assertTrue(m[80 * n + 65] > 0.5f); assertTrue(m[80 * n + 75] < 0.5f)
     }
 
     private val s = 1_000_000_000L

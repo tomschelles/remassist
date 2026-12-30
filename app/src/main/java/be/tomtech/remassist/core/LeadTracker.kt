@@ -50,8 +50,12 @@ class LeadTracker(var distanceFactor: Double = 1.0) {
         for (tr in tracks) {
             val z = tr.distance
             val straight = (tr.box.cx - cam.aimX) / cam.focalPx * z
+            val turning = straight + curv * z * z / 2
             // Ziet de camera de weg, dan volgen we haar verloop; anders de huidige bocht.
-            val x = if (road != null) straight - road.path(z) else straight + curv * z * z / 2
+            // Een voertuig dat meerijdt kan niet geparkeerd staan: dan telt de gunstigste van de twee.
+            val along = if (road != null) straight - road.path(z) else turning
+            val moving = ego == null || ego + (tr.filter.v + tr.filter.sigmaV) * tr.realWidth > 3
+            val x = if ((moving || z < 20) && abs(turning) < abs(along)) turning else along
             tr.lateral = if (tr.hits < 2) x else tr.lateral + 0.3 * (x - tr.lateral)
             val half = if (tr.id == leadId) 1.9 else 1.4
             // Afgesneden en niet recht voor ons: een wagen naast ons die uit beeld schuift.
@@ -59,7 +63,7 @@ class LeadTracker(var distanceFactor: Double = 1.0) {
             val oncoming = ego != null && ego + tr.filter.v * tr.realWidth + tr.filter.sigmaV * tr.realWidth < -2.0
             // Staat het voertuig voorbij de rand van de rijweg (parkeerstrook, oprit), dan telt het niet mee,
             // tenzij het echt recht voor ons staat.
-            val offRoad = road != null && abs(tr.lateral) > 0.7 &&
+            val offRoad = road != null && !moving && abs(tr.lateral) > 1.0 &&
                 ((road.right != null && tr.lateral > road.right - 0.2) || (road.left != null && tr.lateral < road.left + 0.2))
             if (abs(tr.lateral) > half || oncoming || beside || offRoad) { tr.inPathSince = 0L; continue }
             if (tr.inPathSince == 0L) tr.inPathSince = t

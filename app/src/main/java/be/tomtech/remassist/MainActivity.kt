@@ -62,6 +62,7 @@ import be.tomtech.remassist.core.Limit
 import be.tomtech.remassist.core.Notice
 import be.tomtech.remassist.core.PlateVote
 import be.tomtech.remassist.core.Region
+import be.tomtech.remassist.core.RoadColor
 import be.tomtech.remassist.core.RoadModel
 import be.tomtech.remassist.core.Sensitivity
 import be.tomtech.remassist.core.Sign
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
     // Enkel op de analysethread.
     private var detector: Detector? = null
     private val road = RoadModel()
+    private val roadColor = RoadColor()
     private val hazards = HazardTracker()
     private lateinit var aimLearner: AimLearner
     private var crossBox: Detection? = null
@@ -310,9 +312,10 @@ class MainActivity : ComponentActivity() {
         warning.sensitivity = settings.sensitivity
         val cam = Camera(focal, aimX.toDouble(), cropX.toFloat(), (cropX + crop).toFloat(), crop / 416.0)
         val gyro = ego.speed?.let { if (it > 5) (-ego.yawRate / it).coerceIn(-0.05, 0.05) else null }
-        road.update(seen.road, cam, cropY.toFloat(), aimY.toDouble(), dets, gyro)
-        if (settings.autoAim) aimLearner.update(road.fit, focal, w, ego.speed, ego.yawRate)
+        val mask = roadColor.refine(seen.road, seen.colors, ((aimY - cropY) / crop * RoadModel.N).toInt())
+        road.update(mask, cam, cropY.toFloat(), aimY.toDouble(), dets, gyro)
         val lead = tracker.update(t, dets, cam, ego.speed, ego.accel, ego.yawRate, road.fit)
+        if (settings.autoAim) aimLearner.update(tracker.tracks, cam, w, ego.speed, ego.yawRate, frameGap)
         val level = warning.update(t, lead, ego.speed, ego.accel)
         alarm.update(level, t)
         lastResult = SystemClock.elapsedRealtime()

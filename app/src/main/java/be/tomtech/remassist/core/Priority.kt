@@ -147,7 +147,7 @@ class HazardTracker {
 }
 
 /** Uitvoer van het voorrangsmodel: drie klassen (stop, voorrang van rechts, overweg) en vier zijden per vakje van 8 pixels. */
-fun decodePriority(out: FloatArray, gw: Int, gh: Int, offX: Float, offY: Float, minScore: Float = 0.5f): List<Pair<Hazard, Detection>> {
+fun decodePriority(out: FloatArray, gw: Int, gh: Int, offX: Float, offY: Float, minScore: Float = 0.7f): List<Pair<Hazard, Detection>> {
     val n = gw * gh; val found = ArrayList<Pair<Hazard, Detection>>()
     val kinds = listOf(Hazard.STOP, Hazard.RIGHT, Hazard.CROSSING)
     for (c in kinds.indices) for (i in 0 until n) {
