@@ -397,7 +397,10 @@ class MainActivity : ComponentActivity() {
         lastDrive = t
         val reader = signReader ?: return
         if (!settings.signs) return
-        for (s in signVote.add(t, reader.read(scenePixels, stride, w, h, aimX, aimY))) speedLimit.onSign(t, s)
+        val seen = reader.read(scenePixels, stride, w, h, aimX, aimY)
+        val boxes = seen.filter { it.sign.type.valued }.map { it.box }
+        results.add { hazards.speedSigns(t, boxes) }
+        for (s in signVote.add(t, seen)) speedLimit.onSign(t, s)
     }
 
     /** Een bord dat iets beëindigt, tonen we nog 6 seconden. */
