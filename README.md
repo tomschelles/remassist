@@ -2,7 +2,7 @@
 
 Android-app (OnePlus 15, Android 12+) die met de hoofdcamera de voorligger volgt, zijn afstand, snelheid en vertraging schat en waarschuwt als je moet remmen. Alles gebeurt op het toestel, zonder internet.
 
-**Dit is een hulpmiddel, geen remsysteem.** De app kan voertuigen missen, te laat waarschuwen of vals alarm geven. Ze ziet geen fietsers, voetgangers of obstakels.
+**Dit is een hulpmiddel, geen remsysteem.** De app kan voertuigen missen, te laat waarschuwen of vals alarm geven. Ze ziet geen fietsers, voetgangers of obstakels, en kan lichten, borden, treinen en voorrang van rechts missen.
 
 ## Installeren
 
@@ -17,7 +17,7 @@ Zet de map in een GitHub-repository. De workflow *APK bouwen* maakt bij elke pus
 ## Eerste gebruik
 1. Bevestig het toestel stevig in een houder, staand (portret), met vrij zicht door een proper stuk voorruit en zonder jouw zicht te hinderen. Zet het scherm zo recht mogelijk rechtop.
 2. Zet het **alarmvolume** hoog. Bij het starten hoor je twee pieptonen als controle.
-3. **Richtpunt:** sta stil op een rechte weg en hou je vinger op het punt waar de weg aan de horizon verdwijnt. Dit bepaalt welke wagen als voorligger telt en op welke hoogte de app zoekt. Doe dit opnieuw als je de houder verzet.
+3. **Richtpunt:** gaat vanzelf. De hoogte van de horizon volgt uit de helling van het toestel; links-rechts leert de app tijdens de eerste kilometers achter een voorligger op rechte wegen (boven 36 km/u). Het kruisje hoort op de horizon te staan. Klopt dat niet, sta dan stil op een rechte weg en hou je vinger op het punt waar de weg aan de horizon verdwijnt. In Instellingen zet je het terug op automatisch.
 4. **Afstand ijken:** parkeer achter een gewone wagen op een gemeten afstand (bv. 15 m) en verschuif in Instellingen de afstandscorrectie tot het cijfer klopt.
 5. Rij eerst enkele ritten met een passagier die meekijkt, vóór je op de meldingen let.
 
@@ -29,6 +29,27 @@ Zet de map in een GitHub-repository. De workflow *APK bouwen* maakt bij elke pus
 | REM! (snelle tonen, rood scherm) | harder dan 6 m/s², of botsing binnen 1,6 s |
 
 Onder 15 km/u zwijgt de app. Vroeg/Normaal/Laat rekent met 1,7 / 1,2 / 0,8 s reactietijd.
+
+## Rijweg
+Het groene vlak is wat de app als rijweg ziet, de twee witte lijnen zijn de baan die ze voor jou verwacht, ook in de bocht die nog moet komen. Voertuigen voorbij de rand van de rijweg tellen niet mee, behalve als ze echt recht voor je staan. Ziet de app de weg niet goed, dan valt ze terug op de huidige bocht (gyroscoop).
+
+## Lichten en voorrang
+Linksboven verschijnt een pictogram met de geschatte afstand.
+
+| Pictogram | Wanneer |
+|---|---|
+| Rood of oranje licht | een verkeerslicht bij jouw baan staat op rood of oranje; groen wordt niet getoond |
+| Overweg | een overwegkruis komt eraan; "OVERWEG DICHT" als de rode lichten om beurt knipperen |
+| Stopbord (B5) | tot je er voorbij bent |
+| Voorrang van rechts (B17) | tot 40 m na het bord |
+
+Per soort kies je in Instellingen: uit, tonen, of tonen met geluid. Bij rood klinkt het geluid pas als je merkbaar moet remmen; dan staat er ook ROOD LICHT.
+
+Opgelet:
+- **Voorrang van rechts zonder bord ziet de app niet.** Dat zijn de meeste kruispunten waar de regel geldt.
+- Geen pictogram betekent dus nooit dat je kan doorrijden. Zeker aan een overweg: kijk en luister zelf.
+- Pijllichten en lichten van een andere strook kunnen door elkaar gehaald worden.
+- Het model voor B17 en overwegen is getraind op nagetekende borden, nog niet getest op echte Belgische.
 
 ## Snelheidsborden
 Rechtsonder staat het bord met de snelheidslimiet die nu geldt, met daaronder waarom (bebouwde kom, autosnelweg, woonerf, fietsstraat). Het blijft staan zolang het van toepassing is. Je eigen snelheid kleurt oranje als je er meer dan 3 km/u boven zit.
@@ -58,6 +79,8 @@ Boven het kader van de voorligger verschijnt zijn nummerplaat, tot op ongeveer 1
 
 ## Hoe het werkt
 - `core/YoloxDecoder` YOLOX-tiny (Apache-2.0) vindt auto's, vrachtwagens, bussen en motoren, 15×/s.
+- Datzelfde model heeft een eigen extra uitgang voor het wegdek, getraind op COCO (annotaties CC BY 4.0). `core/Road` haalt daar de wegranden, bochten en het richtpunt uit.
+- `PriorityReader` en `core/Priority` vinden stopborden, B17, overwegen en de kleur van verkeerslichten.
 - `core/RangeFilter` afstand = brandpuntsafstand × voertuigbreedte / kaderbreedte, met een Kalmanfilter voor snelheid en vertraging. De tijd tot botsing hangt niet af van de aangenomen breedte.
 - `core/LeadTracker` kiest de voorligger in de eigen baan, met de gyroscoop voor bochten.
 - `SignReader` en `core/SpeedLimit` vinden en lezen de borden en bepalen de geldende limiet.
@@ -68,9 +91,10 @@ Boven het kader van de voorligger verschijnt zijn nummerplaat, tot op ongeveer 1
 `./gradlew testDebugUnitTest` draait de simulaties.
 
 ## Ritgegevens
-CSV per rit in `Android/data/be.tomtech.remassist/files/ritten` (laatste 20). Geen beelden, geen locatie. Handig om drempels bij te stellen.
+CSV per rit in `Android/data/be.tomtech.remassist/files/ritten` (laatste 20). Geen beelden, geen locatie. Handig om drempels bij te stellen. `ms_beeld` en `ms_borden` zeggen hoe lang het rekenwerk duurt.
 
 ## Beperkingen
+- Onder 7 beelden/s staat er "Te traag": dan reageert de app te laat. Laat het toestel afkoelen en zet energiebesparing uit.
 - Werkt enkel zolang de app op het scherm staat, dus niet naast een navigatie-app.
 - Voorbij ongeveer 60 m, en bij hard remmende voorliggers op de autosnelweg, komt een waarschuwing vaak te laat om volledig te stoppen.
 - Bestelwagens en vrachtwagens hebben uiteenlopende breedtes: de afstand kan daar 10 tot 20 % afwijken.

@@ -4,15 +4,21 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.View
+import be.tomtech.remassist.core.Hazard
 import be.tomtech.remassist.core.Lead
 import be.tomtech.remassist.core.Level
 import be.tomtech.remassist.core.Limit
+import be.tomtech.remassist.core.Notice
+import be.tomtech.remassist.core.RoadFit
+import be.tomtech.remassist.core.RoadModel
+import be.tomtech.remassist.core.RoadRow
 import be.tomtech.remassist.core.Sign
 import be.tomtech.remassist.core.SignType
 import kotlin.math.max
@@ -23,6 +29,8 @@ data class Hud(
     val lead: Lead?, val level: Level, val egoSpeed: Double?, val imageW: Int, val imageH: Int,
     val aimX: Float, val aimY: Float, val fps: Double, val plate: String? = null,
     val limit: Limit? = null, val passed: Sign? = null,
+    val road: List<RoadRow> = emptyList(), val fit: RoadFit? = null, val focal: Double = 0.0,
+    val notices: List<Notice> = emptyList(), val urge: Hazard? = null,
 )
 
 /** Kader rond de voorligger, grote cijfers en de waarschuwing. */
@@ -42,6 +50,46 @@ class OverlayView(context: Context) : View(context) {
     fun imageRect(iw: Int = 9, ih: Int = 16): RectF {
         val s = min(width.toFloat() / iw, height.toFloat() / ih)
         return RectF(0f, 0f, iw * s, ih * s)
+    }
+
+    private val shape = Path()
+
+    /** Groen vlak = wat de app als rijweg ziet; witte lijnen = de baan die ze voor jou verwacht. */
+    private fun drawRoad(c: Canvas, h: Hud, r: RectF, s: Float) {
+        if (h.road.size > 2) {
+            shape.rewind()
+            h.road.forEachIndexed { i, q -> val x = r.left + q.x2 * s; val y = r.top + q.y * s; if (i == 0) shape.moveTo(x, y) else shape.lineTo(x, y) }
+            for (q in h.road.asReversed()) shape.lineTo(r.left + q.x1 * s, r.top + q.y * s)
+            shape.close()
+            fill.isAntiAlias = true; fill.color = Color.argb(70, 60, 220, 130); c.drawPath(shape, fill)
+        }
+        val f = h.fit ?: return; val from = h.road.firstOrNull()?.y ?: return
+        stroke.color = Color.argb(200, 255, 255, 255); stroke.strokeWidth = 2 * d
+        for (side in listOf(-0.95, 0.95)) {
+            shape.rewind(); var first = true
+            var y = from
+            while (y > h.aimY + 6) {
+                val z = RoadModel.HEIGHT * h.focal / (y - h.aimY)
+                if (z > 60) break
+                val x = r.left + (h.aimX + ((f.path(z) + side) / z * h.focal).toFloat()) * s
+                if (first) shape.moveTo(x, r.top + y * s) else shape.lineTo(x, r.top + y * s)
+                first = false; y -= 6f
+            }
+            c.drawPath(shape, stroke)
+        }
+    }
+
+    /** Lichten en borden links bovenaan, met de afstand eronder. */
+    private fun drawNotices(c: Canvas, list: List<Notice>) {
+        var y = 14 * d
+        for (n in list.take(3)) {
+            val box = RectF(14 * d, y, 102 * d, y + 88 * d)
+            fill.color = Color.argb(170, 12, 14, 17); c.drawRoundRect(8 * d, y - 6 * d, 108 * d, y + 118 * d, 10 * d, 10 * d, fill)
+            signs.hazard(c, n.hazard, box)
+            text.textAlign = Paint.Align.CENTER; text.textSize = 18 * d; text.color = Color.WHITE
+            c.drawText(n.distance?.let { "${(it / 5).roundToInt() * 5} m" } ?: "hier", 58 * d, y + 109 * d, text)
+            y += 132 * d
+        }
     }
 
     private fun tooFast(h: Hud?): Boolean {
@@ -79,6 +127,7 @@ class OverlayView(context: Context) : View(context) {
 
         if (h != null && problem == null) {
             val r = imageRect(h.imageW, h.imageH); val s = r.width() / h.imageW
+            drawRoad(c, h, r, s)
             stroke.color = Color.argb(110, 255, 255, 255); stroke.strokeWidth = 1 * d
             val ax = r.left + h.aimX * s
             val ay = r.top + h.aimY * s
@@ -97,6 +146,8 @@ class OverlayView(context: Context) : View(context) {
                 }
             }
         }
+
+        if (h != null && problem == null) drawNotices(c, h.notices)
 
         // Paneel onderaan met cijfers, twee op twee, en rechts het geldende bord
         val ph = 176 * d; val signLeft = width - 132 * d; val top = height - ph
@@ -121,24 +172,30 @@ class OverlayView(context: Context) : View(context) {
         val msg = problem ?: when (level) {
             Level.CRITICAL -> "REM!"
             Level.CAUTION -> "LET OP"
-            Level.FOLLOW -> "HOU AFSTAND"
-            Level.NONE -> null
+            else -> when (h?.urge) {
+                Hazard.RED_LIGHT -> "ROOD LICHT"
+                Hazard.CROSSING_RED -> "OVERWEG DICHT"
+                else -> if (level == Level.FOLLOW) "HOU AFSTAND" else null
+            }
         }
         if (msg != null) {
             text.textAlign = Paint.Align.LEFT
             text.textSize = (if (level == Level.CRITICAL) 110 else if (problem != null) 26 else 56) * d
-            text.color = if (problem != null) Color.rgb(255, 179, 0) else if (level == Level.CRITICAL) Color.WHITE else color
+            text.color = if (problem != null) Color.rgb(255, 179, 0) else if (level == Level.CRITICAL) Color.WHITE else if (h?.urge != null && level < Level.CAUTION) Color.rgb(255, 90, 80) else color
             // Lange meldingen lopen door op een volgende regel.
             val box = StaticLayout.Builder.obtain(msg, 0, msg.length, text, (width - 32 * d).toInt())
                 .setAlignment(Layout.Alignment.ALIGN_CENTER).build()
-            val y = if (level == Level.CRITICAL) (top - box.height) / 2 else height * 0.12f
+            val y = if (level == Level.CRITICAL) (top - box.height) / 2 else if (problem == null && h?.notices?.isNotEmpty() == true) height * 0.36f else height * 0.12f
             fill.color = Color.argb(200, 12, 14, 17)
             c.drawRect(0f, y - 8 * d, width.toFloat(), y + box.height + 8 * d, fill)
             c.save(); c.translate(16 * d, y); box.draw(c); c.restore()
         }
         if (h != null) {
-            text.textAlign = Paint.Align.RIGHT; text.textSize = 12 * d; text.color = Color.argb(170, 255, 255, 255)
-            c.drawText("%.0f beelden/s".format(h.fps), width - 24 * d, top - 10 * d, text)
+            text.textAlign = Paint.Align.RIGHT; text.textSize = 12 * d; 
+            val slow = h.fps < 7
+            text.color = if (slow) Color.rgb(255, 179, 0) else Color.argb(170, 255, 255, 255)
+            if (slow) text.textSize = 16 * d
+            c.drawText((if (slow) "Te traag: %.0f beelden/s" else "%.0f beelden/s").format(h.fps), width - 24 * d, top - 10 * d, text)
         }
     }
 }

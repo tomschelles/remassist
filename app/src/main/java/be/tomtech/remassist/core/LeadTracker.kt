@@ -22,7 +22,7 @@ class LeadTracker(var distanceFactor: Double = 1.0) {
     private var lastT = 0L
     private var leadId = -1
 
-    fun update(t: Long, dets: List<Detection>, cam: Camera, ego: Double?, egoAccel: Double, yawRate: Double): Lead? {
+    fun update(t: Long, dets: List<Detection>, cam: Camera, ego: Double?, egoAccel: Double, yawRate: Double, road: RoadFit? = null): Lead? {
         val dt = if (lastT == 0L) 0.0 else (t - lastT) / 1e9
         lastT = t
         if (dt < 0 || dt > 1.0) tracks.clear() else tracks.forEach { it.filter.predict(dt) }
@@ -40,22 +40,34 @@ class LeadTracker(var distanceFactor: Double = 1.0) {
             val q = cam.focalPx / d.w
             tracks += Track(nextId++, d, RangeFilter(q, 2 * q * noise(d, cam)), t)
         }
-        tracks.removeAll { t - it.lastSeen > 400_000_000L }
+        // Bij een trage beeldsnelheid langer bijhouden, anders verdwijnt alles na één gemist beeld.
+        val slow = dt > 0.15
+        tracks.removeAll { t - it.lastSeen > if (slow) 1_100_000_000L else 400_000_000L }
 
         // Baan van de eigen wagen: kromming uit de gyroscoop (positief = naar links).
         val curv = if (ego != null && ego > 5) (yawRate / ego).coerceIn(-0.05, 0.05) else 0.0
         var lead: Track? = null
         for (tr in tracks) {
             val z = tr.distance
-            val x = (tr.box.cx - cam.aimX) / cam.focalPx * z + curv * z * z / 2
+            val straight = (tr.box.cx - cam.aimX) / cam.focalPx * z
+            val turning = straight + curv * z * z / 2
+            // Ziet de camera de weg, dan volgen we haar verloop; anders de huidige bocht.
+            // Een voertuig dat meerijdt kan niet geparkeerd staan: dan telt de gunstigste van de twee.
+            val along = if (road != null) straight - road.path(z) else turning
+            val moving = ego == null || ego + (tr.filter.v + tr.filter.sigmaV) * tr.realWidth > 3
+            val x = if ((moving || z < 20) && abs(turning) < abs(along)) turning else along
             tr.lateral = if (tr.hits < 2) x else tr.lateral + 0.3 * (x - tr.lateral)
             val half = if (tr.id == leadId) 1.9 else 1.4
             // Afgesneden en niet recht voor ons: een wagen naast ons die uit beeld schuift.
             val beside = tr.clipped && (tr.box.x1 > cam.aimX || tr.box.x2 < cam.aimX)
             val oncoming = ego != null && ego + tr.filter.v * tr.realWidth + tr.filter.sigmaV * tr.realWidth < -2.0
-            if (abs(tr.lateral) > half || oncoming || beside) { tr.inPathSince = 0L; continue }
+            // Staat het voertuig voorbij de rand van de rijweg (parkeerstrook, oprit), dan telt het niet mee,
+            // tenzij het echt recht voor ons staat.
+            val offRoad = road != null && !moving && abs(tr.lateral) > 1.0 &&
+                ((road.right != null && tr.lateral > road.right - 0.2) || (road.left != null && tr.lateral < road.left + 0.2))
+            if (abs(tr.lateral) > half || oncoming || beside || offRoad) { tr.inPathSince = 0L; continue }
             if (tr.inPathSince == 0L) tr.inPathSince = t
-            if (tr.hits < 5 || t - tr.inPathSince < 200_000_000L) continue
+            if (tr.hits < (if (slow) 3 else 5) || t - tr.inPathSince < 200_000_000L) continue
             if (lead == null || z < lead.distance) lead = tr
         }
         leadId = lead?.id ?: -1
