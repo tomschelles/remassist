@@ -57,6 +57,16 @@ class SpeedLimitTest {
         see(F3); see(C43, 50); repeat(200) { s.drive(0.07, 20.0, 0.15) }; assertEquals(50, now)
     }
 
+    @Test fun `losse treffers op andere plaatsen geven geen bord`() {
+        fun got(n: Int = 8, place: (Int) -> Float) = SignVote().let { v -> (0 until n).sumOf { i ->
+            val x = place(i); val p = 40f + 2 * i
+            v.add(1_000_000_000L + i * 150_000_000L, listOf(SignSeen(Sign(SignType.ENDZONE), 0.95f, Detection(x, 300f, x + p, 300f + p, 0.9f, "", 0.0)))).size
+        } }
+        assertEquals(0, got { (it * 263 % 600).toFloat() })
+        assertEquals(1, got { 400f + 12 * it })
+        assertEquals("te kort in beeld", 0, got(5) { 400f + 12 * it })
+    }
+
     private fun seen(type: SignType, v: Int?, px: Float, score: Float = 0.9f) = SignSeen(Sign(type, v), score, Detection(0f, 0f, px, px, score, "", 0.0))
 
     @Test fun `bord pas na meerdere lezingen, en een misleesbeurt wint niet`() {

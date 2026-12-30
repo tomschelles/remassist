@@ -17,11 +17,13 @@ enum class Region(val label: String, val town: Int, val outside: Int) {
 }
 
 /**
+ * De lezingen moeten samen één bord volgen dat in beeld naderbij komt: losse treffers in takken of lucht tellen niet.
+ * Een einde-zonebord (schuine streep) lijkt sterk op takken en moet daarom langer in beeld zijn.
  * Aanvaardt een bord pas na meerdere lezingen. Grotere (dichtere) borden wegen zwaarder,
  * en bij tegenstrijdige lezingen moet er een duidelijke winnaar zijn.
  */
 class SignVote {
-    private class Vote(val t: Long, val sign: Sign, val weight: Double)
+    private class Vote(val t: Long, val sign: Sign, val weight: Double, val box: Detection)
     private val votes = ArrayDeque<Vote>()
     private var last: Sign? = null
     private var lastAt = 0L
@@ -29,9 +31,9 @@ class SignVote {
     /** Geeft een bord terug op het moment dat het aanvaard wordt. */
     fun add(t: Long, seen: List<SignSeen>): List<Sign> {
         while (votes.isNotEmpty() && (t - votes.first().t > WINDOW || t < votes.first().t)) votes.removeFirst()
-        for (s in seen) votes.addLast(Vote(t, s.sign, s.score * (maxOf(s.box.w, s.box.h) / 32.0).coerceIn(0.5, 2.0)))
+        for (s in seen) votes.addLast(Vote(t, s.sign, s.score * (maxOf(s.box.w, s.box.h) / 32.0).coerceIn(0.5, 2.0), s.box))
         if (seen.isEmpty()) return emptyList()
-        val sums = votes.groupBy { it.sign }.mapValues { (_, v) -> v.sumOf { it.weight } to v.size }
+        val sums = votes.groupBy { it.sign }.mapValues { (_, v) -> val c = chain(v); if (c.first().sign.type == SignType.ENDZONE && (c.size < 5 || c.first().t - c.last().t < 800_000_000L)) 0.0 to 0 else c.sumOf { it.weight } to c.size }
         val out = ArrayList<Sign>()
         for ((sign, s) in sums) {
             if (seen.none { it.sign == sign } || s.first < 2.4 || s.second < 3) continue
@@ -43,6 +45,24 @@ class SignVote {
             out += sign
         }
         return out
+    }
+
+    /** Het langste spoor van lezingen die van beeld tot beeld bij elkaar passen, tot en met de laatste. */
+    private fun chain(all: List<Vote>): List<Vote> {
+        var best = emptyList<Vote>(); val last = all.last().t
+        for (end in all.filter { it.t == last }) {
+            val c = arrayListOf(end)
+            for (v in all.asReversed()) if (v.t < c.last().t && near(v, c.last())) c += v
+            if (c.sumOf { it.weight } > best.sumOf { it.weight }) best = c
+        }
+        return best
+    }
+
+    private fun near(a: Vote, b: Vote): Boolean {
+        val sa = maxOf(a.box.w, a.box.h); val sb = maxOf(b.box.w, b.box.h); val dt = (b.t - a.t) / 1e9f
+        val room = 0.8f * maxOf(sa, sb) + 150 * dt
+        // Met een gat ertussen past bijna alles bij elkaar.
+        return dt < 0.45f && sa / sb in 0.45f..1.6f && abs(a.box.cx - b.box.cx) < room && abs(a.box.y1 + a.box.y2 - b.box.y1 - b.box.y2) / 2 < room
     }
 
     private fun family(s: Sign) = when (s.type) {

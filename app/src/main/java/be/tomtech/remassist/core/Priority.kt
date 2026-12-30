@@ -75,10 +75,14 @@ fun crossingLamp(rgba: ByteArray, stride: Int, w: Int, h: Int, cross: Detection)
  * Een bord blijft staan tot we er voorbij zijn, gemeten met de eigen snelheid.
  */
 class HazardTracker {
-    private class See(val t: Long, val distance: Double)
+    private class See(val t: Long, val box: Detection)
     private val seen = HashMap<Hazard, ArrayDeque<See>>()
     /** Nog af te leggen afstand tot het bord; negatief = voorbij. */
     private val ahead = HashMap<Hazard, Double>()
+    /** Seconden dat we stilstaan zonder het bord nog te zien. */
+    private val idle = HashMap<Hazard, Double>()
+    private var speedSigns: List<Detection> = emptyList()
+    private var speedSignsAt = 0L
     private val lamps = ArrayDeque<Pair<Long, Float>>()
     private var light: Notice? = null
     private var lightAt = 0L
@@ -89,9 +93,25 @@ class HazardTracker {
         for (k in ahead.keys.toList()) {
             val d = ahead.getValue(k) - speed * dt
             // Voorrang van rechts geldt aan het kruispunt ná het bord.
-            if (d < if (k == Hazard.RIGHT) -40.0 else -6.0) ahead.remove(k) else ahead[k] = d
+            // Sta je stil en zie je een bord verderop niet meer, dan klopt de melding niet (of ontbreekt de gps).
+            val still = if (speed < 1.5) (idle[k] ?: 0.0) + dt else 0.0
+            idle[k] = still
+            val lost = still > if (d > 12) 5.0 else 60.0
+            if (lost || d < if (k == Hazard.RIGHT) -40.0 else -6.0) ahead.remove(k) else ahead[k] = d
         }
         light?.let { l -> light = l.copy(distance = l.distance?.minus(speed * dt)) }
+    }
+
+    /** Borden die als snelheidsbord gelezen zijn: de rode ring daarvan lijkt soms op een stopbord. */
+    fun speedSigns(t: Long, boxes: List<Detection>) {
+        if (boxes.isEmpty()) return
+        speedSigns = boxes; speedSignsAt = t
+        val q = seen[Hazard.STOP] ?: return
+        if (q.removeAll { t - it.t < SAME && isSpeedSign(it.box) } && q.size < 3) ahead.remove(Hazard.STOP)
+    }
+
+    private fun isSpeedSign(b: Detection) = speedSigns.any {
+        abs(b.cx - it.cx) < 0.6f * it.w + 0.5f * b.w && abs(b.y1 + b.y2 - it.y1 - it.y2) / 2 < 0.6f * it.h + 0.5f * b.h && max(b.w, b.h) < 1.6f * max(it.w, it.h)
     }
 
     /** Naast de weg staat een bord voor ons rechts; links staan de borden voor anderen. */
@@ -100,10 +120,11 @@ class HazardTracker {
         val x = (box.cx - cam.aimX) / cam.focalPx * z - (fit?.path(z) ?: 0.0)
         val range = if (h == Hazard.CROSSING) -7.0..9.0 else 0.3..9.0
         if (z > 80 || x !in range) return
+        if (h == Hazard.STOP && abs(t - speedSignsAt) < SAME && isSpeedSign(box)) return
         val q = seen.getOrPut(h) { ArrayDeque() }
-        q.addLast(See(t, z))
+        q.addLast(See(t, box))
         while (t - q.first().t > 1_800_000_000L) q.removeFirst()
-        if (q.size >= 3) ahead[h] = z
+        if (q.size >= 3) { ahead[h] = z; idle[h] = 0.0 }
     }
 
     fun crossingLamp(t: Long, at: Float?) {
@@ -135,6 +156,8 @@ class HazardTracker {
         if (t - lightAt > 1_500_000_000L) light = null
     }
     private val votes = ArrayDeque<Pair<Long, Lamp>>()
+
+    private companion object { const val SAME = 500_000_000L }
 
     fun current(t: Long): List<Notice> {
         val out = ArrayList<Notice>()

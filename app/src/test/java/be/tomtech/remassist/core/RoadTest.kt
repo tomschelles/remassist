@@ -123,6 +123,23 @@ class RoadTest {
         repeat(5) { h.sign(t, Hazard.STOP, sign(40.0, -3.0), cam, null) }; assertTrue("bord links", h.current(t).isEmpty())
     }
 
+    @Test fun `melding blijft niet hangen als we stilstaan en het bord weg is`() {
+        fun at(z: Double) = HazardTracker().also { h -> repeat(4) { h.sign(s + it * s / 10, Hazard.RIGHT, sign(z, 2.5), cam, null) } }
+        val far = at(55.0); repeat(40) { far.drive(0.1, 0.0) }; assertEquals(1, far.current(s).size)
+        repeat(20) { far.drive(0.1, 0.0) }; assertTrue(far.current(s).isEmpty())
+        val near = at(8.0); repeat(300) { near.drive(0.1, 0.0) }; assertEquals("wachten aan het kruispunt", 1, near.current(s).size)
+    }
+
+    @Test fun `snelheidsbord is geen stopbord`() {
+        val b = sign(30.0, 3.0)
+        val h = HazardTracker(); repeat(8) { val t = s + it * s / 10; h.speedSigns(t, listOf(b)); h.sign(t, Hazard.STOP, b, cam, null) }
+        assertTrue(h.current(s).isEmpty())
+        val late = HazardTracker(); repeat(3) { late.sign(s + it * s / 10, Hazard.STOP, b, cam, null) }
+        late.speedSigns(s + s / 4, listOf(b)); assertTrue(late.current(s).isEmpty())
+        val other = HazardTracker(); repeat(4) { val t = s + it * s / 10; other.speedSigns(t, listOf(sign(30.0, 6.0))); other.sign(t, Hazard.STOP, b, cam, null) }
+        assertEquals("ander bord ernaast", 1, other.current(s).size)
+    }
+
     private fun light(z: Double, x: Double): Detection { val hh = f * .95 / z; val cx = 360 + x / z * f; return Detection((cx - hh * .2).toFloat(), 200f, (cx + hh * .2).toFloat(), (200 + hh).toFloat(), .8f, "licht", 0.0) }
 
     @Test fun `rood licht, daarna groen`() {

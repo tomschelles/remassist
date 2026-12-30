@@ -13,8 +13,8 @@ android {
         applicationId = "be.tomtech.remassist"
         minSdk = 31
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // De emulatortest bouwt met -Pabi=x86_64.
         ndk { abiFilters += abi }
