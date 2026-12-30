@@ -13,6 +13,7 @@ class Alarm {
     private val rate = 48000
     private val caution = build(880.0, listOf(120 to 80, 120 to 0))
     private val critical = build(1760.0, List(6) { 90 to 50 })
+    private val notice = build(620.0, listOf(220 to 0))
     private var last = Level.NONE
     private var lastPlayed = 0L
 
@@ -61,5 +62,12 @@ class Alarm {
         t.play()
     }
 
-    fun release() { caution.release(); critical.release() }
+    /** Zachte enkele toon voor een licht of bord; nooit door een remalarm heen. */
+    fun playNotice() {
+        if (last >= Level.CAUTION) return
+        if (notice.playState == AudioTrack.PLAYSTATE_PLAYING) notice.stop()
+        notice.reloadStaticData(); notice.play()
+    }
+
+    fun release() { notice.release(); caution.release(); critical.release() }
 }

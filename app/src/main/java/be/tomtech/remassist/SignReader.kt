@@ -18,6 +18,7 @@ class SignReader(context: Context) : AutoCloseable {
     private val find = open(context, "sign_detect.onnx", 3)
     private val read = open(context, "sign_read.onnx", 1)
     private val findIn = ByteBuffer.allocateDirect(3 * W * H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val pix = FloatArray(3 * W * H)
     private val readIn = ByteBuffer.allocateDirect(3 * C * C * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
     private fun open(context: Context, name: String, threads: Int): OrtSession = OrtSession.SessionOptions().use { o ->
@@ -32,9 +33,9 @@ class SignReader(context: Context) : AutoCloseable {
         // Op ware grootte, zodat verre borden leesbaar blijven.
         for (y in 0 until H) for (x in 0 until W) {
             val o = (y0 + y) * rowStride + (x0 + x) * 4; val i = y * W + x; val inside = x0 + x < w && y0 + y < h
-            for (c in 0..2) findIn.put(c * W * H + i, if (inside) (rgba[o + c].toInt() and 255).toFloat() else 114f)
+            for (c in 0..2) pix[c * W * H + i] = (if (inside) (rgba[o + c].toInt() and 255).toFloat() else 114f)
         }
-        findIn.rewind()
+        findIn.rewind(); findIn.put(pix); findIn.rewind()
         val boxes = OnnxTensor.createTensor(env, findIn, longArrayOf(1, 3, H.toLong(), W.toLong())).use { t ->
             find.run(mapOf(find.inputNames.first() to t)).use { r -> decodeSigns(floats(r.get(0) as OnnxTensor), W / 8, H / 8, x0.toFloat(), y0.toFloat()) }
         }

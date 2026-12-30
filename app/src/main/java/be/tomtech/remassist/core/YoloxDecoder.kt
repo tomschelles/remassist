@@ -28,6 +28,26 @@ class YoloxDecoder(private val size: Int = 416, private val minScore: Float = 0.
         Cls(2, "auto", 1.80), Cls(3, "motor", 0.80), Cls(5, "bus", 2.50), Cls(7, "vrachtwagen", 2.45),
     )
 
+    /** Verkeerslichten (9), stopborden (11) en treinen (6): zelfde uitvoer, lagere drempel want klein. */
+    fun decodeClass(out: FloatArray, cls: Int, label: String, min: Float, scale: Float, offX: Float, offY: Float): List<Detection> {
+        val found = ArrayList<Detection>(); var i = 0
+        for (stride in intArrayOf(8, 16, 32)) {
+            val n = size / stride
+            for (gy in 0 until n) for (gx in 0 until n) {
+                val o = i++ * 85
+                val score = out[o + 4] * out[o + 5 + cls]
+                if (score < min) continue
+                val cx = (out[o] + gx) * stride; val cy = (out[o + 1] + gy) * stride
+                val w = exp(out[o + 2]) * stride / 2; val h = exp(out[o + 3]) * stride / 2
+                found += Detection((cx - w) * scale + offX, (cy - h) * scale + offY, (cx + w) * scale + offX, (cy + h) * scale + offY, score, label, 0.0)
+            }
+        }
+        found.sortByDescending { it.score }
+        val keep = ArrayList<Detection>()
+        for (d in found) if (keep.none { it.iou(d) > 0.45f }) keep += d
+        return keep
+    }
+
     /** [scale] = beeldpixels per modelpixel, [offX]/[offY] = linkerbovenhoek van de uitsnede. */
     fun decode(out: FloatArray, scale: Float, offX: Float, offY: Float): List<Detection> {
         val found = ArrayList<Detection>()

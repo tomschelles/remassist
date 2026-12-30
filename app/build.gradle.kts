@@ -10,11 +10,15 @@ android {
         applicationId = "be.tomtech.remassist"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // De emulatortest bouwt met -Pabi=x86_64.
         ndk { abiFilters += (project.findProperty("abi") as String? ?: "arm64-v8a") }
+    }
+    buildTypes {
+        // De APK om te gebruiken: een debug-versie voert de rekenlussen op het toestel veel trager uit.
+        release { isDebuggable = false; isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

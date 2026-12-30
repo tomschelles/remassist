@@ -16,13 +16,15 @@ import kotlin.math.sqrt
 
 /** Eigen snelheid, versnelling en bochtsnelheid uit gps en bewegingssensoren. */
 class EgoSensors(context: Context) : SensorEventListener, LocationListener {
-    data class State(val speed: Double?, val accel: Double, val yawRate: Double)
+    data class State(val speed: Double?, val accel: Double, val yawRate: Double, val upZ: Double = 0.0)
 
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val location = context.getSystemService(LocationManager::class.java)
     private val ego = EgoMotion()
     private val up = floatArrayOf(0f, 1f, 0f)
     private var yaw = 0.0
+    /** Helling van het toestel, traag gefilterd zodat optrekken en remmen niet meetellen. */
+    private var upZ = Double.NaN
 
     @SuppressLint("MissingPermission") // MainActivity start dit pas na toestemming
     fun start() {
@@ -40,7 +42,7 @@ class EgoSensors(context: Context) : SensorEventListener, LocationListener {
     @Synchronized
     fun state(): State {
         val ok = ego.valid(SystemClock.elapsedRealtimeNanos())
-        return State(if (ok) ego.speed else null, ego.accel, yaw)
+        return State(if (ok) ego.speed else null, ego.accel, yaw, if (upZ.isNaN()) 0.0 else upZ)
     }
 
     @Synchronized
@@ -49,6 +51,7 @@ class EgoSensors(context: Context) : SensorEventListener, LocationListener {
             Sensor.TYPE_GRAVITY -> {
                 val n = max(1f, sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]))
                 for (i in 0..2) up[i] = e.values[i] / n
+                if (upZ.isNaN()) upZ = up[2].toDouble() else upZ += 0.005 * (up[2] - upZ)
             }
             // De camera kijkt langs -Z, dus vooruit versnellen geeft een negatieve Z-waarde.
             Sensor.TYPE_LINEAR_ACCELERATION -> ego.onAccel(e.timestamp, -e.values[2].toDouble())

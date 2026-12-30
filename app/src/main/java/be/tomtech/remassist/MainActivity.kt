@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
+import android.graphics.Rect
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.MeteringRectangle
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -48,23 +50,36 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import be.tomtech.remassist.core.AimLearner
 import be.tomtech.remassist.core.Camera
 import be.tomtech.remassist.core.CollisionWarning
+import be.tomtech.remassist.core.Detection
+import be.tomtech.remassist.core.Hazard
+import be.tomtech.remassist.core.HazardTracker
 import be.tomtech.remassist.core.LeadTracker
 import be.tomtech.remassist.core.Level
+import be.tomtech.remassist.core.Limit
+import be.tomtech.remassist.core.Notice
 import be.tomtech.remassist.core.PlateVote
 import be.tomtech.remassist.core.Region
+import be.tomtech.remassist.core.RoadModel
 import be.tomtech.remassist.core.Sensitivity
 import be.tomtech.remassist.core.Sign
 import be.tomtech.remassist.core.SignType
 import be.tomtech.remassist.core.SignVote
 import be.tomtech.remassist.core.SpeedLimit
+import be.tomtech.remassist.core.crossingLamp
+import be.tomtech.remassist.core.horizonRow
+import be.tomtech.remassist.core.readLight
+import be.tomtech.remassist.core.stopDecel
 import java.io.File
 import java.io.PrintWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
@@ -73,26 +88,46 @@ class MainActivity : ComponentActivity() {
     private lateinit var overlay: OverlayView
     private lateinit var alarm: Alarm
     private val executor = Executors.newSingleThreadExecutor()
+    /** Borden en nummerplaat lopen apart, zodat ze de remwaarschuwing nooit ophouden. */
+    private val scene = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private var camera: androidx.camera.core.Camera? = null
     private var sensorsOn = false
 
-    // Alles hieronder wordt enkel op de analysethread gebruikt.
+    // Enkel op de analysethread.
     private var detector: Detector? = null
-    private var plates: PlateReader? = null
-    private val vote = PlateVote()
-    private var lastPlate = 0L
-    private var signReader: SignReader? = null
-    private val signVote = SignVote()
-    private val speedLimit = SpeedLimit()
-    private var lastSigns = 0L
-    private var lastDrive = 0L
+    private val road = RoadModel()
+    private val hazards = HazardTracker()
+    private lateinit var aimLearner: AimLearner
+    private var crossBox: Detection? = null
+    private var crossAt = 0L
+    private val announced = HashMap<Hazard, Long>()
     private val tracker = LeadTracker()
     private val warning = CollisionWarning()
     private var pixels = ByteArray(0)
     private var log: PrintWriter? = null
     private var fps = 0.0
     private var lastFrameNs = 0L
+    private var focusAt = -1f
+
+    // Tussen de twee threads.
+    private val results = ConcurrentLinkedQueue<() -> Unit>()
+    @Volatile private var sceneBusy = false
+    @Volatile private var sceneMs = 0L
+    @Volatile private var shownPlate: String? = null
+    @Volatile private var shownLimit: Limit? = null
+    @Volatile private var shownPassed: Sign? = null
+
+    // Enkel op de bordenthread.
+    private var scenePixels = ByteArray(0)
+    private var priority: PriorityReader? = null
+    private var plates: PlateReader? = null
+    private val vote = PlateVote()
+    private var lastPlate = 0L
+    private var signReader: SignReader? = null
+    private val signVote = SignVote()
+    private val speedLimit = SpeedLimit()
+    private var lastDrive = 0L
 
     /** Focale lengte als veelvoud van de lange beeldzijde, zonder zoom. */
     @Volatile private var focalRatio = DEFAULT_FOCAL
@@ -107,7 +142,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        settings = Settings(this); sensors = EgoSensors(this); alarm = Alarm()
+        settings = Settings(this); aimLearner = AimLearner(settings.learnedAim.toDouble()); sensors = EgoSensors(this); alarm = Alarm()
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_START }
         overlay = OverlayView(this)
         val gear = Button(this).apply { text = "Instellingen"; setOnClickListener { whenStopped { showSettings() } } }
@@ -128,7 +163,7 @@ class MainActivity : ComponentActivity() {
 
         if (settings.accepted) requestStart() else AlertDialog.Builder(this)
             .setTitle("Een hulpmiddel, geen remsysteem")
-            .setMessage("RemAssist schat afstand en snelheid met de camera. De app kan een voertuig missen, te laat waarschuwen of vals alarm geven, vooral bij duisternis, regen, tegenlicht en in bochten. Ze ziet geen fietsers, voetgangers of obstakels. Blijf zelf kijken en afstand houden.")
+            .setMessage("RemAssist schat afstand en snelheid met de camera. De app kan een voertuig missen, te laat waarschuwen of vals alarm geven, vooral bij duisternis, regen, tegenlicht en in bochten. Ze ziet geen fietsers, voetgangers of obstakels, en kan lichten, borden, treinen en voorrang van rechts missen. Blijf zelf kijken en afstand houden.")
             .setCancelable(false)
             .setPositiveButton("Begrepen") { _, _ -> settings.accepted = true; requestStart() }
             .show()
@@ -150,6 +185,9 @@ class MainActivity : ComponentActivity() {
             try { detector = Detector(this) } catch (e: Exception) {
                 Log.e(TAG, "model", e); failure = "Detectiemodel laadt niet"
             }
+        }
+        scene.execute {
+            try { priority = PriorityReader(this) } catch (e: Exception) { Log.e(TAG, "voorrangsmodel", e) }
             try { signReader = SignReader(this) } catch (e: Exception) { Log.e(TAG, "bordenmodel", e) }
             // Zonder nummerplaten blijft de remwaarschuwing gewoon werken.
             try { plates = PlateReader(this) } catch (e: Exception) { Log.e(TAG, "nummerplaatmodel", e) }
@@ -203,8 +241,18 @@ class MainActivity : ComponentActivity() {
     /** Automatisch, of vast op oneindig: dat laatste kan niet op de voorruit scherpstellen, maar dichtbij is het wazig. */
     @OptIn(ExperimentalCamera2Interop::class)
     private fun applyFocus() {
-        val control = Camera2CameraControl.from(camera?.cameraControl ?: return)
+        val cam = camera ?: return
+        val control = Camera2CameraControl.from(cam.cameraControl)
         val options = CaptureRequestOptions.Builder()
+        // Scherpte en belichting meten op de weg rond de horizon, niet op het dashboard dat het beeld vult.
+        val info = Camera2CameraInfo.from(cam.cameraInfo)
+        val sensor = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        if (sensor != null) {
+            val turned = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_ORIENTATION) == 270
+            val area = arrayOf(MeteringRectangle(roadArea(sensor.width(), sensor.height(), turned), MeteringRectangle.METERING_WEIGHT_MAX))
+            if ((info.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_REGIONS, area)
+            if ((info.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS, area)
+        }
         if (settings.focusFar) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
@@ -213,6 +261,18 @@ class MainActivity : ComponentActivity() {
         }
         control.setCaptureRequestOptions(options.build())
     }
+
+    /** Zone rond het richtpunt, van het staande 16:9-beeld omgerekend naar de liggende sensor (na zoom). */
+    private fun roadArea(w: Int, h: Int, turned: Boolean): Rect {
+        val x = aimXFraction(); val y = if (focusAt >= 0) focusAt else settings.aimY
+        fun long(v: Float) = ((if (turned) 1 - v else v) * w).toInt().coerceIn(0, w - 1)
+        val used = minOf(h.toFloat(), w * 9f / 16)
+        fun short(u: Float) = ((h - used) / 2 + (if (turned) u else 1 - u) * used).toInt().coerceIn(0, h - 1)
+        val a = long(y - 0.09f); val b = long(y + 0.04f); val c = short(x - 0.2f); val d = short(x + 0.2f)
+        return Rect(minOf(a, b), minOf(c, d), maxOf(a, b), maxOf(c, d))
+    }
+
+    private fun aimXFraction() = if (settings.autoAim) aimLearner.aim.toFloat() else settings.aim
 
     private fun analyze(image: ImageProxy) {
         try {
@@ -228,6 +288,7 @@ class MainActivity : ComponentActivity() {
         // Elk tweede beeld van 30/s volstaat en beperkt de opwarming.
         if (lastFrameNs != 0L && t - lastFrameNs in 0..42_000_000L) return
         if (lastFrameNs != 0L && t > lastFrameNs) fps += 0.1 * (1e9 / (t - lastFrameNs) - fps)
+        val frameGap = if (lastFrameNs == 0L) 0.0 else (t - lastFrameNs) / 1e9
         lastFrameNs = t
 
         val plane = image.planes[0]; val buf = plane.buffer
@@ -235,39 +296,103 @@ class MainActivity : ComponentActivity() {
         if (pixels.size < buf.remaining()) pixels = ByteArray(buf.remaining())
         buf.get(pixels, 0, buf.remaining())
         val w = image.width; val h = image.height; val crop = minOf(w, h)
-        val aimX = settings.aim * w
-        val cropX = (aimX - crop / 2f).toInt().coerceIn(0, w - crop)
-        val aimY = settings.aimY * h
-        val cropY = (aimY - crop / 2f).toInt().coerceIn(0, h - crop)
-        val dets = det.detect(pixels, plane.rowStride, cropX, cropY, crop)
-
+        val started = SystemClock.elapsedRealtime()
         val ego = sensors.state()
+        val focal = focalRatio * maxOf(w, h) * zoom
+        val aimX = aimXFraction() * w
+        val cropX = (aimX - crop / 2f).toInt().coerceIn(0, w - crop)
+        // De horizon volgt uit de helling van het toestel, tenzij je het richtpunt zelf instelde.
+        val aimY = if (settings.autoAim) horizonRow(h, focal, ego.upZ).toFloat().coerceIn(0.15f * h, 0.85f * h) else settings.aimY * h
+        if (abs(aimY / h - focusAt) > 0.03f) { focusAt = aimY / h; ui.post { applyFocus() } }
+        val cropY = (aimY - crop / 2f).toInt().coerceIn(0, h - crop)
+        val seen = det.detect(pixels, plane.rowStride, cropX, cropY, crop); val dets = seen.vehicles
         tracker.distanceFactor = settings.distancePercent / 100.0
         warning.sensitivity = settings.sensitivity
-        val cam = Camera(focalRatio * maxOf(w, h) * zoom, aimX.toDouble(), cropX.toFloat(), (cropX + crop).toFloat(), crop / 416.0)
-        val lead = tracker.update(t, dets, cam, ego.speed, ego.accel, ego.yawRate)
+        val cam = Camera(focal, aimX.toDouble(), cropX.toFloat(), (cropX + crop).toFloat(), crop / 416.0)
+        val gyro = ego.speed?.let { if (it > 5) (-ego.yawRate / it).coerceIn(-0.05, 0.05) else null }
+        road.update(seen.road, cam, cropY.toFloat(), aimY.toDouble(), dets, gyro)
+        if (settings.autoAim) aimLearner.update(road.fit, focal, w, ego.speed, ego.yawRate)
+        val lead = tracker.update(t, dets, cam, ego.speed, ego.accel, ego.yawRate, road.fit)
         val level = warning.update(t, lead, ego.speed, ego.accel)
         alarm.update(level, t)
         lastResult = SystemClock.elapsedRealtime()
-        readSigns(t, ego, level, plane.rowStride, w, h, aimX, aimY)
-        val limit = if (settings.signs) speedLimit.current() else null
-        writeLog(t, ego, lead, level, dets.size, limit?.kmh)
-        readPlate(t, lead, level, plane.rowStride, w, h)
-        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, vote.plate, limit, passedSign(t))
+        val notices = findHazards(t, seen, cam, ego, plane.rowStride, w, h, frameGap)
+        val urge = announce(t, notices, ego.speed)
+        startScene(t, ego, lead, level, cam, plane.rowStride, w, h, aimX, aimY)
+        val limit = if (settings.signs) shownLimit else null
+        writeLog(t, ego, lead, level, dets.size, limit?.kmh, notices, SystemClock.elapsedRealtime() - started)
+        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, if (settings.plates) shownPlate else null, limit, shownPassed, road.rows, road.fit, focal, notices, urge)
         ui.post { overlay.show(hud) }
     }
 
-    /** Zoekt borden in elk tweede beeld, na de remwaarschuwing en nooit tijdens een alarm. */
-    private fun readSigns(t: Long, ego: EgoSensors.State, level: Level, stride: Int, w: Int, h: Int, aimX: Float, aimY: Float) {
+    /** Lichten en borden waarvoor je moet stoppen of voorrang geven. */
+    private fun findHazards(t: Long, seen: Scene, cam: Camera, ego: EgoSensors.State, stride: Int, w: Int, h: Int, gap: Double): List<Notice> {
+        hazards.drive(gap, ego.speed ?: 0.0)
+        while (true) (results.poll() ?: break)()
+        for (s in seen.stops) hazards.sign(t, Hazard.STOP, s, cam, road.fit)
+        hazards.lights(t, seen.lights.map { it to readLight(pixels, stride, w, h, it) }, cam, road.fit)
+        crossBox?.let { hazards.crossingLamp(t, if (t - crossAt < 1_200_000_000L) crossingLamp(pixels, stride, w, h, it) else null) }
+        return hazards.current(t).filter { mode(it.hazard) != Notify.OFF }
+    }
+
+    private fun mode(h: Hazard) = when (h) { Hazard.STOP -> settings.stopNotify; Hazard.RIGHT -> settings.rightNotify; else -> settings.lightNotify }
+
+    /** Geluid volgens de instellingen. Geeft terug waarvoor je nu echt moet remmen, of null. */
+    private fun announce(t: Long, notices: List<Notice>, speed: Double?): Hazard? {
+        var urge: Hazard? = null
+        for (n in notices) {
+            val red = n.hazard == Hazard.RED_LIGHT || n.hazard == Hazard.CROSSING_RED
+            val d = n.distance; val v = speed ?: 0.0
+            val brake = d != null && v > 3 && stopDecel(d, v, settings.sensitivity.reaction) > 2.5
+            if (red && brake && urge == null) urge = n.hazard
+            // Een rood licht pas laten horen als je er te snel op afrijdt; oranje enkel tonen.
+            if (n.hazard == Hazard.AMBER_LIGHT || n.hazard == Hazard.CROSSING || (red && !brake)) continue
+            val last = announced[n.hazard]
+            if (mode(n.hazard) == Notify.SOUND && v > 3 && (last == null || t - last > 8_000_000_000L)) alarm.playNotice()
+            announced[n.hazard] = t
+        }
+        return urge
+    }
+
+    /** Start het lezen van borden en nummerplaat als het vorige klaar is, nooit tijdens een alarm. */
+    private fun startScene(t: Long, ego: EgoSensors.State, lead: be.tomtech.remassist.core.Lead?, level: Level, cam: Camera, stride: Int, w: Int, h: Int, aimX: Float, aimY: Float) {
+        if (sceneBusy || level >= Level.CAUTION) return
+        sceneBusy = true
+        if (scenePixels.size != pixels.size) scenePixels = ByteArray(pixels.size)
+        System.arraycopy(pixels, 0, scenePixels, 0, pixels.size)
+        val fit = road.fit
+        scene.execute {
+            val began = SystemClock.elapsedRealtime()
+            try {
+                readSigns(t, ego, stride, w, h, aimX, aimY)
+                if (settings.stopNotify != Notify.OFF || settings.rightNotify != Notify.OFF || settings.lightNotify != Notify.OFF) {
+                    val found = priority?.read(scenePixels, stride, w, h, aimX, aimY).orEmpty()
+                    results.add {
+                        for ((kind, box) in found) {
+                            hazards.sign(t, kind, box, cam, fit)
+                            if (kind == Hazard.CROSSING) { crossBox = box; crossAt = t }
+                        }
+                    }
+                }
+                readPlate(t, lead, stride, w, h)
+                shownPlate = vote.plate; shownLimit = speedLimit.current(); shownPassed = passedSign(t)
+            } catch (e: Exception) {
+                Log.e(TAG, "borden", e)
+            } finally {
+                sceneMs = SystemClock.elapsedRealtime() - began
+                sceneBusy = false
+            }
+        }
+    }
+
+    /** Snelheidsborden. */
+    private fun readSigns(t: Long, ego: EgoSensors.State, stride: Int, w: Int, h: Int, aimX: Float, aimY: Float) {
         speedLimit.region = settings.region
         if (lastDrive != 0L) speedLimit.drive((t - lastDrive) / 1e9, ego.speed ?: 0.0, ego.yawRate)
         lastDrive = t
         val reader = signReader ?: return
-        if (!settings.signs || level >= Level.CAUTION || t - lastSigns in 0..100_000_000L) return
-        lastSigns = t
-        try {
-            for (s in signVote.add(t, reader.read(pixels, stride, w, h, aimX, aimY))) speedLimit.onSign(t, s)
-        } catch (e: Exception) { Log.e(TAG, "borden", e) }
+        if (!settings.signs) return
+        for (s in signVote.add(t, reader.read(scenePixels, stride, w, h, aimX, aimY))) speedLimit.onSign(t, s)
     }
 
     /** Een bord dat iets beëindigt, tonen we nog 6 seconden. */
@@ -276,35 +401,39 @@ class MainActivity : ComponentActivity() {
             it.type in setOf(SignType.C45, SignType.C46, SignType.ENDZONE, SignType.F3, SignType.F7, SignType.F11, SignType.F12B, SignType.F113)
     }
 
-    /** Na de waarschuwing, hoogstens twee keer per seconde en nooit tijdens een alarm. */
-    private fun readPlate(t: Long, lead: be.tomtech.remassist.core.Lead?, level: Level, stride: Int, w: Int, h: Int) {
+    /** Hoogstens twee keer per seconde. */
+    private fun readPlate(t: Long, lead: be.tomtech.remassist.core.Lead?, stride: Int, w: Int, h: Int) {
         val on = settings.plates
         vote.follow(if (on) lead?.trackId else null)
         val reader = plates ?: return
-        if (!on || lead == null || level >= Level.CAUTION || t - lastPlate in 0..500_000_000L) return
+        if (!on || lead == null || t - lastPlate in 0..500_000_000L) return
         // Kleiner dan dit is de plaat toch niet leesbaar.
         if (lead.box.w < 180) return
         lastPlate = t
-        try { vote.add(reader.read(pixels, stride, w, h, lead.box)) } catch (e: Exception) { Log.e(TAG, "nummerplaat", e) }
+        try { vote.add(reader.read(scenePixels, stride, w, h, lead.box)) } catch (e: Exception) { Log.e(TAG, "nummerplaat", e) }
     }
 
-    private fun writeLog(t: Long, e: EgoSensors.State, l: be.tomtech.remassist.core.Lead?, level: Level, n: Int, limit: Int?) {
+    private fun writeLog(t: Long, e: EgoSensors.State, l: be.tomtech.remassist.core.Lead?, level: Level, n: Int, limit: Int?, notices: List<Notice>, ms: Long) {
         if (!settings.log) { log?.close(); log = null; return }
         val out = log ?: run {
             val dir = File(getExternalFilesDir(null), "ritten").apply { mkdirs() }
             // Enkel de laatste 20 ritten bewaren.
             dir.listFiles()?.sortedByDescending { it.name }?.drop(19)?.forEach { it.delete() }
             PrintWriter(File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(Date()) + ".csv").bufferedWriter()).also {
-                it.println("t_ms;ego_ms;ego_acc;yaw;voertuigen;type;afstand;rel_snelheid;rel_versnelling;acc_voorligger;kader_x1;kader_x2;niveau;limiet"); log = it
+                it.println("t_ms;ego_ms;ego_acc;yaw;voertuigen;type;afstand;rel_snelheid;rel_versnelling;acc_voorligger;kader_x1;kader_x2;niveau;limiet;meldingen;weg_richting;weg_kromming;weg_links;weg_rechts;richtpunt;ms_beeld;ms_borden"); log = it
             }
         }
         out.println(
-            "%d;%.2f;%.2f;%.3f;%d;%s;%.1f;%.2f;%.2f;%.2f;%.0f;%.0f;%s;%s".format(
+            "%d;%.2f;%.2f;%.3f;%d;%s;%.1f;%.2f;%.2f;%.2f;%.0f;%.0f;%s;%s;%s;%s;%s;%s;%s;%.3f;%d;%d".format(
                 Locale.ROOT, t / 1_000_000, e.speed ?: -1.0, e.accel, e.yawRate, n, l?.label ?: "", l?.distance ?: -1.0,
                 l?.relSpeed ?: 0.0, l?.relAccel ?: 0.0, l?.accel ?: 0.0, l?.box?.x1 ?: 0f, l?.box?.x2 ?: 0f, level, limit ?: "",
+                notices.joinToString("+") { it.hazard.name }, num(road.fit?.slope), num(road.fit?.curve), num(road.fit?.left), num(road.fit?.right),
+                aimXFraction(), ms, sceneMs,
             ),
         )
     }
+
+    private fun num(v: Double?) = if (v == null) "" else "%.4f".format(Locale.ROOT, v)
 
     /** Zegt het duidelijk als de app niets meer ziet, in plaats van een oud cijfer te laten staan. */
     private val watchdog = object : Runnable {
@@ -332,7 +461,8 @@ class MainActivity : ComponentActivity() {
         val r = overlay.imageRect()
         settings.aim = ((x - r.left) / r.width()).coerceIn(0.2f, 0.8f)
         settings.aimY = ((y - r.top) / r.height()).coerceIn(0.2f, 0.8f)
-        toast("Richtpunt ingesteld")
+        settings.autoAim = false
+        toast("Richtpunt zelf ingesteld")
     }
 
     private fun showSettings() {
@@ -380,7 +510,17 @@ class MainActivity : ComponentActivity() {
         })
         title("Gewest (voor de algemene limieten)")
         choices(Region.entries.map { it.label }, settings.region.ordinal) { settings.region = Region.entries[it] }
-        title("Richtpunt: hou op een rechte weg je vinger op het punt waar de weg aan de horizon verdwijnt.")
+        for ((name, get, set) in listOf(
+            Triple("Verkeerslichten en overwegen", settings.lightNotify) { n: Notify -> settings.lightNotify = n },
+            Triple("Stopborden", settings.stopNotify) { n: Notify -> settings.stopNotify = n },
+            Triple("Voorrang van rechts (bord)", settings.rightNotify) { n: Notify -> settings.rightNotify = n },
+        )) {
+            title(name)
+            choices(Notify.entries.map { it.label }, get.ordinal) { set(Notify.entries[it]) }
+        }
+        title("Richtpunt")
+        choices(listOf("Automatisch", "Zelf"), if (settings.autoAim) 0 else 1) { settings.autoAim = it == 0 }
+        title("Zelf instellen: hou op een rechte weg je vinger op het punt waar de weg aan de horizon verdwijnt.")
         box.addView(Button(this).apply { text = "Test alarm"; setOnClickListener { alarm.play(Level.CRITICAL) } })
         AlertDialog.Builder(this).setTitle("Instellingen").setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Klaar", null).show()
@@ -401,13 +541,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (sensorsOn) { sensors.stop(); sensorsOn = false }
+        settings.learnedAim = aimLearner.aim.toFloat()
         executor.execute { log?.close(); log = null }
     }
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        executor.execute { detector?.close(); detector = null; plates?.close(); plates = null; signReader?.close(); signReader = null; alarm.release() }
-        executor.shutdown()
+        executor.execute { detector?.close(); detector = null; alarm.release() }
+        scene.execute { plates?.close(); plates = null; signReader?.close(); signReader = null; priority?.close(); priority = null }
+        executor.shutdown(); scene.shutdown()
         super.onDestroy()
     }
 

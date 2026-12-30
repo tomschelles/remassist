@@ -9,8 +9,13 @@ import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import be.tomtech.remassist.core.Detection
+import be.tomtech.remassist.core.Hazard
 import be.tomtech.remassist.core.Level
 import be.tomtech.remassist.core.Limit
+import be.tomtech.remassist.core.Notice
+import be.tomtech.remassist.core.RoadFit
+import be.tomtech.remassist.core.RoadModel
+import be.tomtech.remassist.core.RoadRow
 import be.tomtech.remassist.core.Sign
 import be.tomtech.remassist.core.SignType
 import org.junit.Assert.assertEquals
@@ -31,7 +36,7 @@ class ModelTest {
 
     @Test fun wagenEnPlaat() {
         val side = minOf(bmp.width, bmp.height)
-        val cars = Detector(inst.targetContext).use { it.detect(px, bmp.rowBytes, (bmp.width - side) / 2, 0, side) }
+        val cars = Detector(inst.targetContext).use { it.detect(px, bmp.rowBytes, (bmp.width - side) / 2, 0, side).vehicles }
         assertTrue("geen auto gevonden: $cars", cars.any { it.label == "auto" })
         val car = Detection(25f, 30f, 540f, 330f, 0.9f, "auto", 1.8)
         assertEquals("1DZP728", PlateReader(inst.targetContext).use { it.read(px, bmp.rowBytes, bmp.width, bmp.height, car) })
@@ -43,6 +48,17 @@ class ModelTest {
         assertEquals(setOf(Sign(SignType.C43, 70), Sign(SignType.ZONE, 30), Sign(SignType.F1)), seen.map { it.sign }.toSet())
     }
 
+    /** Nagetekende borden op een echte foto, en het wegdek met een wagen erop. */
+    @Test fun wegEnVoorrang() {
+        val b = bitmap("voorrang.png"); val a = bytes(b)
+        val found = PriorityReader(inst.targetContext).use { it.read(a, b.rowBytes, b.width, b.height, b.width / 2f, 320f) }.map { it.first }.toSet()
+        assertEquals(setOf(Hazard.STOP, Hazard.RIGHT, Hazard.CROSSING), found)
+        val seen = Detector(inst.targetContext).use { it.detect(a, b.rowBytes, (b.width - b.height) / 2, 0, b.height) }
+        val n = RoadModel.N
+        assertTrue("onderaan ligt de weg", seen.road[(n - 6) * n + n / 2] > 0.5f)
+        assertTrue("bovenaan is lucht", seen.road[6 * n + n / 2] < 0.5f)
+    }
+
     /** Tekent het scherm in enkele situaties; de afbeelding komt in het testlogboek. */
     @Test fun schermen() {
         val cases = listOf(
@@ -50,19 +66,24 @@ class ModelTest {
             Limit(70, null, false) to null, Limit(70, null, true) to Sign(SignType.F3),
             Limit(120, Sign(SignType.F5), true) to null, Limit(20, Sign(SignType.F12A), true) to null,
         )
+        val notices = listOf(
+            listOf(Notice(Hazard.RED_LIGHT, 40.0)), listOf(Notice(Hazard.STOP, 25.0)), listOf(Notice(Hazard.RIGHT, null)),
+            listOf(Notice(Hazard.CROSSING_RED, 30.0)), listOf(Notice(Hazard.CROSSING, 60.0), Notice(Hazard.AMBER_LIGHT, 60.0)), emptyList(),
+        )
+        val road = (0..20).map { RoadRow(585f - it * 8, 360f - (620 - it * 31), 360f + (260 - it * 11)) }
         val d = inst.targetContext.resources.displayMetrics.density
-        val w = (412 * d).toInt(); val h = (430 * d).toInt()
+        val w = (412 * d).toInt(); val h = (800 * d).toInt()
         val out = Bitmap.createBitmap(w * 3, h * 2, Bitmap.Config.ARGB_8888)
         inst.runOnMainSync {
             cases.forEachIndexed { i, (l, passed) ->
                 val v = OverlayView(inst.targetContext)
                 v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
                 v.layout(0, 0, w, h)
-                v.show(Hud(null, Level.NONE, 15.0, 720, 1280, 360f, 640f, 15.0, null, l, passed))
+                v.show(Hud(null, Level.NONE, 15.0, 720, 1280, 360f, 416f, 15.0, null, l, passed, road, RoadFit(0.0, 0.004, -4.0, 1.8), 1777.0, notices[i], if (i == 0) Hazard.RED_LIGHT else if (i == 3) Hazard.CROSSING_RED else null))
                 val c = Canvas(out); c.translate((i % 3) * w.toFloat(), (i / 3) * h.toFloat()); c.clipRect(0, 0, w, h); c.drawColor(0xFF405060.toInt()); v.draw(c)
             }
         }
-        val s = Bitmap.createScaledBitmap(out, 1236, 860, true)
+        val s = Bitmap.createScaledBitmap(out, 1236, 1600, true)
         val png = ByteArrayOutputStream().also { s.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
         Base64.encodeToString(png, Base64.NO_WRAP).chunked(3000).forEach { Log.i("HUDJPG", it) }
     }

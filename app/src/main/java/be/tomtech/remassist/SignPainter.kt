@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.Path
+import be.tomtech.remassist.core.Hazard
 import be.tomtech.remassist.core.Sign
 import be.tomtech.remassist.core.SignType
 import kotlin.math.min
@@ -36,6 +38,48 @@ class SignPainter(private val context: Context) {
             }
         }
         p.alpha = 255
+    }
+
+    /** Pictogram voor een licht of voorrangsbord. */
+    fun hazard(c: Canvas, h: Hazard, box: RectF) {
+        val x = box.centerX(); val y = box.centerY(); val r = min(box.width(), box.height()) / 2
+        when (h) {
+            Hazard.RED_LIGHT, Hazard.AMBER_LIGHT -> {
+                fill(Color.rgb(30, 30, 32), 255); c.drawRoundRect(x - r * .42f, y - r, x + r * .42f, y + r, r * .2f, r * .2f, p)
+                val colors = listOf(if (h == Hazard.RED_LIGHT) Color.rgb(255, 40, 40) else Color.rgb(80, 30, 30), if (h == Hazard.AMBER_LIGHT) Color.rgb(255, 180, 0) else Color.rgb(75, 60, 20), Color.rgb(20, 65, 35))
+                colors.forEachIndexed { i, col -> fill(col, 255); c.drawCircle(x, y + (i - 1) * r * .62f, r * .27f, p) }
+            }
+            Hazard.STOP -> {
+                polygon(c, x, y, r, 8, 22.5, Color.WHITE); polygon(c, x, y, r * .92f, 8, 22.5, red)
+                fill(Color.WHITE, 255); p.typeface = digits; p.textAlign = Paint.Align.CENTER; p.textSize = r * .62f
+                c.drawText("STOP", x, y + p.textSize * .36f, p)
+            }
+            Hazard.RIGHT -> {
+                val cy = y + r * .2f
+                polygon(c, x, cy, r * 1.1f, 3, -90.0, red); polygon(c, x, cy, r * .7f, 3, -90.0, Color.WHITE)
+                bars(c, x, cy + r * .06f, r * .22f, r * .24f, r * .12f, Color.BLACK)
+            }
+            Hazard.CROSSING, Hazard.CROSSING_RED -> {
+                val cy = y - r * .25f
+                bars(c, x, cy, r * .82f, r * .5f, r * .32f, red); bars(c, x, cy, r * .78f, r * .475f, r * .19f, Color.WHITE)
+                for (s in listOf(-1, 1)) { fill(if (h == Hazard.CROSSING_RED) Color.rgb(255, 40, 40) else Color.rgb(80, 30, 30), 255); c.drawCircle(x + s * r * .42f, y + r * .7f, r * .24f, p) }
+            }
+        }
+    }
+
+    private fun polygon(c: Canvas, x: Float, y: Float, r: Float, n: Int, start: Double, color: Int) {
+        val path = Path()
+        for (i in 0 until n) {
+            val a = Math.toRadians(start + i * 360.0 / n); val px = x + r * Math.cos(a).toFloat(); val py = y + r * Math.sin(a).toFloat()
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close(); fill(color, 255); c.drawPath(path, p)
+    }
+
+    private fun bars(c: Canvas, x: Float, y: Float, dx: Float, dy: Float, width: Float, color: Int) {
+        p.style = Paint.Style.STROKE; p.color = color; p.alpha = 255; p.strokeWidth = width
+        c.drawLine(x - dx, y - dy, x + dx, y + dy, p); c.drawLine(x - dx, y + dy, x + dx, y - dy, p)
+        p.style = Paint.Style.FILL
     }
 
     private fun fill(color: Int, alpha: Int) { p.style = Paint.Style.FILL; p.color = color; p.alpha = alpha }

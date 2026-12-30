@@ -4,6 +4,9 @@ import android.content.Context
 import be.tomtech.remassist.core.Region
 import be.tomtech.remassist.core.Sensitivity
 
+/** Wat er moet gebeuren bij een licht of bord. */
+enum class Notify(val label: String) { OFF("Uit"), SHOW("Tonen"), SOUND("Tonen + geluid") }
+
 class Settings(context: Context) {
     private val p = context.getSharedPreferences("remassist", Context.MODE_PRIVATE)
 
@@ -11,6 +14,23 @@ class Settings(context: Context) {
     var aim: Float
         get() = p.getFloat("aim_x", 0.5f)
         set(v) = p.edit().putFloat("aim_x", v).apply()
+    /** Automatisch richtpunt, tot de gebruiker er zelf een instelt. */
+    var autoAim: Boolean
+        get() = p.getBoolean("aim_auto", !p.contains("aim_y"))
+        set(v) = p.edit().putBoolean("aim_auto", v).apply()
+    var learnedAim: Float
+        get() = p.getFloat("aim_learned", 0.5f)
+        set(v) = p.edit().putFloat("aim_learned", v).apply()
+    private fun notify(key: String) = Notify.entries[p.getInt(key, 1).coerceIn(0, 2)]
+    var lightNotify: Notify
+        get() = notify("n_light")
+        set(v) = p.edit().putInt("n_light", v.ordinal).apply()
+    var stopNotify: Notify
+        get() = notify("n_stop")
+        set(v) = p.edit().putInt("n_stop", v.ordinal).apply()
+    var rightNotify: Notify
+        get() = notify("n_right")
+        set(v) = p.edit().putInt("n_right", v.ordinal).apply()
     /** Hoogte van de horizon, als deel van de beeldhoogte. Het onderzochte vierkant ligt hierrond. */
     var aimY: Float
         get() = p.getFloat("aim_y", 0.5f)
