@@ -8,6 +8,13 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleRelease --stacktrace
+      - name: Inhoud van de APK controleren
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -la $APK; unzip -l $APK | grep "\.so"
+          for l in libonnxruntime libQnnHtp libQnnHtpPrepare libQnnSystem libQnnHtpV81Skel libQnnHtpV81Stub; do unzip -l $APK | grep -q "/$l.so" || { echo "FOUT: $l ontbreekt"; exit 1; }; done
+          P=$($(ls -d $ANDROID_HOME/build-tools/* | tail -1)/aapt2 dump badging $APK); echo "$P" | grep permission
+          if echo "$P" | grep -q "android.permission.INTERNET"; then echo "FOUT: internettoegang"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with: { name: RemAssist-apk, path: app/build/outputs/apk/release/app-release.apk }
   opstarttest:

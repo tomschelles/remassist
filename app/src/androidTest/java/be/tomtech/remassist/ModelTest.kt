@@ -59,6 +59,20 @@ class ModelTest {
         assertTrue("bovenaan is lucht", seen.road[6 * n + n / 2] < 0.5f)
     }
 
+    /** Zonder NPU (emulator) moet alles gewoon op de processor blijven werken. */
+    @Test fun zonderNpu() {
+        val settings = Settings(inst.targetContext); settings.npu = true
+        Npu(inst.targetContext, settings).use { npu ->
+            Detector(inst.targetContext, npu).use { d ->
+                repeat(12) { assertTrue(d.detect(px, bmp.rowBytes, 0, 0, minOf(bmp.width, bmp.height)).road.any { p -> p > 0f }) }
+                Thread.sleep(3000)
+                assertEquals(false, d.onNpu)
+            }
+        }
+        assertEquals(0, settings.npuTries)
+        assertTrue(Model.difference(floatArrayOf(1f, 2f), floatArrayOf(1f, Float.NaN)) > 1)
+    }
+
     /** Tekent het scherm in enkele situaties; de afbeelding komt in het testlogboek. */
     @Test fun schermen() {
         val cases = listOf(
