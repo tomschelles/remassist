@@ -30,7 +30,7 @@ data class Hud(
     val aimX: Float, val aimY: Float, val fps: Double, val plate: String? = null,
     val limit: Limit? = null, val passed: Sign? = null,
     val road: List<RoadRow> = emptyList(), val fit: RoadFit? = null, val focal: Double = 0.0,
-    val notices: List<Notice> = emptyList(), val urge: Hazard? = null,
+    val notices: List<Notice> = emptyList(), val urge: Hazard? = null, val engine: String = "",
 )
 
 /** Kader rond de voorligger, grote cijfers en de waarschuwing. */
@@ -195,7 +195,7 @@ class OverlayView(context: Context) : View(context) {
             val slow = h.fps < 7
             text.color = if (slow) Color.rgb(255, 179, 0) else Color.argb(170, 255, 255, 255)
             if (slow) text.textSize = 16 * d
-            c.drawText((if (slow) "Te traag: %.0f beelden/s" else "%.0f beelden/s").format(h.fps), width - 24 * d, top - 10 * d, text)
+            c.drawText((if (slow) "Te traag: %.0f beelden/s" else "%.0f beelden/s").format(h.fps) + if (h.engine.isEmpty()) "" else " · ${h.engine}", width - 24 * d, top - 10 * d, text)
         }
     }
 }

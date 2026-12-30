@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
     private var camera: androidx.camera.core.Camera? = null
     private var sensorsOn = false
 
+    private lateinit var npu: Npu
+
     // Enkel op de analysethread.
     private var detector: Detector? = null
     private val road = RoadModel()
@@ -144,7 +146,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        settings = Settings(this); aimLearner = AimLearner(settings.learnedAim.toDouble()); sensors = EgoSensors(this); alarm = Alarm()
+        settings = Settings(this); aimLearner = AimLearner(settings.learnedAim.toDouble()); sensors = EgoSensors(this); npu = Npu(this, settings); alarm = Alarm()
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_START }
         overlay = OverlayView(this)
         val gear = Button(this).apply { text = "Instellingen"; setOnClickListener { whenStopped { showSettings() } } }
@@ -184,13 +186,13 @@ class MainActivity : ComponentActivity() {
         overlay.problem("Camera start op…")
         startSensors()
         executor.execute {
-            try { detector = Detector(this) } catch (e: Exception) {
+            try { detector = Detector(this, npu) } catch (e: Exception) {
                 Log.e(TAG, "model", e); failure = "Detectiemodel laadt niet"
             }
         }
         scene.execute {
-            try { priority = PriorityReader(this) } catch (e: Exception) { Log.e(TAG, "voorrangsmodel", e) }
-            try { signReader = SignReader(this) } catch (e: Exception) { Log.e(TAG, "bordenmodel", e) }
+            try { priority = PriorityReader(this, npu) } catch (e: Exception) { Log.e(TAG, "voorrangsmodel", e) }
+            try { signReader = SignReader(this, npu) } catch (e: Exception) { Log.e(TAG, "bordenmodel", e) }
             // Zonder nummerplaten blijft de remwaarschuwing gewoon werken.
             try { plates = PlateReader(this) } catch (e: Exception) { Log.e(TAG, "nummerplaatmodel", e) }
         }
@@ -324,7 +326,7 @@ class MainActivity : ComponentActivity() {
         startScene(t, ego, lead, level, cam, plane.rowStride, w, h, aimX, aimY)
         val limit = if (settings.signs) shownLimit else null
         writeLog(t, ego, lead, level, dets.size, limit?.kmh, notices, SystemClock.elapsedRealtime() - started)
-        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, if (settings.plates) shownPlate else null, limit, shownPassed, road.rows, road.fit, focal, notices, urge)
+        val hud = Hud(lead, level, ego.speed, w, h, aimX, aimY, fps, if (settings.plates) shownPlate else null, limit, shownPassed, road.rows, road.fit, focal, notices, urge, if (det.onNpu) "NPU" else "processor")
         ui.post { overlay.show(hud) }
     }
 
@@ -423,15 +425,15 @@ class MainActivity : ComponentActivity() {
             // Enkel de laatste 20 ritten bewaren.
             dir.listFiles()?.sortedByDescending { it.name }?.drop(19)?.forEach { it.delete() }
             PrintWriter(File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(Date()) + ".csv").bufferedWriter()).also {
-                it.println("t_ms;ego_ms;ego_acc;yaw;voertuigen;type;afstand;rel_snelheid;rel_versnelling;acc_voorligger;kader_x1;kader_x2;niveau;limiet;meldingen;weg_richting;weg_kromming;weg_links;weg_rechts;richtpunt;ms_beeld;ms_borden"); log = it
+                it.println("t_ms;ego_ms;ego_acc;yaw;voertuigen;type;afstand;rel_snelheid;rel_versnelling;acc_voorligger;kader_x1;kader_x2;niveau;limiet;meldingen;weg_richting;weg_kromming;weg_links;weg_rechts;richtpunt;ms_beeld;ms_borden;rekenaar"); log = it
             }
         }
         out.println(
-            "%d;%.2f;%.2f;%.3f;%d;%s;%.1f;%.2f;%.2f;%.2f;%.0f;%.0f;%s;%s;%s;%s;%s;%s;%s;%.3f;%d;%d".format(
+            "%d;%.2f;%.2f;%.3f;%d;%s;%.1f;%.2f;%.2f;%.2f;%.0f;%.0f;%s;%s;%s;%s;%s;%s;%s;%.3f;%d;%d;%s".format(
                 Locale.ROOT, t / 1_000_000, e.speed ?: -1.0, e.accel, e.yawRate, n, l?.label ?: "", l?.distance ?: -1.0,
                 l?.relSpeed ?: 0.0, l?.relAccel ?: 0.0, l?.accel ?: 0.0, l?.box?.x1 ?: 0f, l?.box?.x2 ?: 0f, level, limit ?: "",
                 notices.joinToString("+") { it.hazard.name }, num(road.fit?.slope), num(road.fit?.curve), num(road.fit?.left), num(road.fit?.right),
-                aimXFraction(), ms, sceneMs,
+                aimXFraction(), ms, sceneMs, if (detector?.onNpu == true) "NPU" else "CPU",
             ),
         )
     }
@@ -504,6 +506,15 @@ class MainActivity : ComponentActivity() {
             setOnCheckedChangeListener { _, on -> settings.log = on }
         })
         box.addView(CheckBox(this).apply {
+            text = "Rekenen op de NPU: sneller en koeler (geldt na herstart)"; isChecked = settings.npu
+            setOnCheckedChangeListener { _, on -> settings.npu = on }
+        })
+        val names = mapOf("yolox_tiny.onnx" to "Voertuigen en weg", "prio_detect.onnx" to "Voorrang", "sign_detect.onnx" to "Snelheidsborden")
+        box.addView(TextView(this).apply {
+            textSize = 13f
+            text = if (npu.status.isEmpty()) "NPU: ${if (npu.wanted) "nog niet gestart" else "uit"}" else npu.status.entries.joinToString("\n") { "${names[it.key] ?: it.key}: ${it.value}" }
+        })
+        box.addView(CheckBox(this).apply {
             text = "Nummerplaat van de voorligger tonen (wordt niet bewaard)"; isChecked = settings.plates
             setOnCheckedChangeListener { _, on -> settings.plates = on }
         })
@@ -549,6 +560,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        npu.close()
         ui.removeCallbacksAndMessages(null)
         executor.execute { detector?.close(); detector = null; alarm.release() }
         scene.execute { plates?.close(); plates = null; signReader?.close(); signReader = null; priority?.close(); priority = null }

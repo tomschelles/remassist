@@ -81,6 +81,7 @@ Boven het kader van de voorligger verschijnt zijn nummerplaat, tot op ongeveer 1
 - `core/YoloxDecoder` YOLOX-tiny (Apache-2.0) vindt auto's, vrachtwagens, bussen en motoren, 15×/s.
 - Datzelfde model heeft een eigen extra uitgang voor het wegdek, getraind op COCO (annotaties CC BY 4.0). `core/Road` haalt daar de wegranden, bochten en het richtpunt uit.
 - `PriorityReader` en `core/Priority` vinden stopborden, B17, overwegen en de kleur van verkeerslichten.
+- `Model` en `Npu` laten de drie zwaarste modellen op de NPU van de OnePlus 15 rekenen (ONNX Runtime QNN, Hexagon V81, 16-bits). De app start op de processor en schakelt pas over als de NPU op een echt beeld hetzelfde uitkomt. Lukt dat niet, dan blijft de processor rekenen. Rechts boven de cijfers staat wie rekent; uitzetten kan in Instellingen. De APK bevat daarvoor software van Qualcomm met een eigen licentie.
 - `core/RangeFilter` afstand = brandpuntsafstand × voertuigbreedte / kaderbreedte, met een Kalmanfilter voor snelheid en vertraging. De tijd tot botsing hangt niet af van de aangenomen breedte.
 - `core/LeadTracker` kiest de voorligger in de eigen baan, met de gyroscoop voor bochten.
 - `SignReader` en `core/SpeedLimit` vinden en lezen de borden en bepalen de geldende limiet.

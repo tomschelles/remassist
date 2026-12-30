@@ -60,6 +60,13 @@ class Settings(context: Context) {
     var focusFar: Boolean
         get() = p.getBoolean("focusFar", false)
         set(v) = p.edit().putBoolean("focusFar", v).apply()
+    var npu: Boolean
+        get() = p.getBoolean("npu", true)
+        set(v) = p.edit().putBoolean("npu", v).putInt("npu_tries", 0).apply()
+    /** Aantal starts van de NPU na elkaar die niet afgeraakt zijn. Meteen naar schijf, voor als de app crasht. */
+    var npuTries: Int
+        get() = p.getInt("npu_tries", 0)
+        set(v) { p.edit().putInt("npu_tries", v).commit() }
     var accepted: Boolean
         get() = p.getBoolean("ok", false)
         set(v) = p.edit().putBoolean("ok", v).apply()

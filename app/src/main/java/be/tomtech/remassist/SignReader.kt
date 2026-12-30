@@ -13,11 +13,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Zoekt snelheidsborden in de strook rond de horizon en leest ze. Eigen modellen, alles op het toestel. */
-class SignReader(context: Context) : AutoCloseable {
+class SignReader(context: Context, npu: Npu? = null) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
-    private val find = open(context, "sign_detect.onnx", 3)
+    private val find = Model(context, "sign_detect.onnx", 3, longArrayOf(1, 3, H.toLong(), W.toLong()), npu)
     private val read = open(context, "sign_read.onnx", 1)
-    private val findIn = ByteBuffer.allocateDirect(3 * W * H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val findIn = find.buffer()
+    private val cells = FloatArray(5 * (W / 8) * (H / 8))
+    private val findOut = mapOf("cells" to cells)
     private val pix = FloatArray(3 * W * H)
     private val readIn = ByteBuffer.allocateDirect(3 * C * C * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
@@ -35,10 +37,9 @@ class SignReader(context: Context) : AutoCloseable {
             val o = (y0 + y) * rowStride + (x0 + x) * 4; val i = y * W + x; val inside = x0 + x < w && y0 + y < h
             for (c in 0..2) pix[c * W * H + i] = (if (inside) (rgba[o + c].toInt() and 255).toFloat() else 114f)
         }
-        findIn.rewind(); findIn.put(pix); findIn.rewind()
-        val boxes = OnnxTensor.createTensor(env, findIn, longArrayOf(1, 3, H.toLong(), W.toLong())).use { t ->
-            find.run(mapOf(find.inputNames.first() to t)).use { r -> decodeSigns(floats(r.get(0) as OnnxTensor), W / 8, H / 8, x0.toFloat(), y0.toFloat()) }
-        }
+        findIn.rewind(); findIn.put(pix)
+        find.run(findIn, findOut)
+        val boxes = decodeSigns(cells, W / 8, H / 8, x0.toFloat(), y0.toFloat())
         val seen = ArrayList<SignSeen>()
         for (b in boxes) {
             val s = maxOf(b.w, b.h) * 0.625f; val cy = (b.y1 + b.y2) / 2
